@@ -207,7 +207,9 @@ function drawNow(box, list) {
   if (text !== box.textContent) box.replaceChildren(...lines.map(([who, what]) => el("p", "", name(who), what)));
 }
 
-function summary(list, days, first) {
+function summary(list, days, watched) {
+  // The router's own log can tell of an outage from before the watching began.
+  const first = watched === null ? null : Math.min(watched, ...list.map((o) => o.started_at));
   const late = first !== null && first >= days[1];
   const period = late ? `since ${fmt.day(first)}, when the history began` : `in the last ${DAYS} days`;
   if (!list.length) return first === null ? "There is no history yet." : `No outages ${period}.`;
