@@ -1,5 +1,7 @@
 use anyhow::Context;
 use clap::Parser;
+use phoniquiti::control::{self, Commander, Controls};
+use phoniquiti::speedtest::{self, SpeedTests};
 use phoniquiti::{api, config, demo, history::History, netguard, poll, router, store::Store, version::VERSION};
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -48,10 +50,15 @@ async fn main() -> anyhow::Result<()> {
     let now = chrono::Utc::now().timestamp();
     if args.demo {
         demo::seed_history(store.as_ref(), now)?;
+        speedtest::seed_demo(&store, now)?;
     }
     let engine = poll::Engine::new(&cfg, aliases, store.clone() as Arc<dyn History>, args.demo);
     let (tx, rx) = watch::channel(Arc::new(engine.empty(now)));
-    let app = api::router(api::AppState { live: rx, store: store.clone(), server: Arc::new(cfg.server.clone()) })?;
+    let speed = SpeedTests::start(cfg.speedtest.clone(), store.clone(), rx.clone(), args.demo);
+    let commander: Arc<dyn Commander> = Arc::new(control::Nobody);
+    let controls = Controls::start(cfg.controls, commander, store.clone(), rx.clone());
+    let server = Arc::new(cfg.server.clone());
+    let app = api::router(api::AppState { live: rx, store: store.clone(), server, speed, controls })?;
 
     let addr = SocketAddr::new(bind, cfg.server.port);
     let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| format!("cannot listen on {addr}"))?;

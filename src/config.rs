@@ -18,6 +18,11 @@ pub struct Config {
     /// A device behind the satellite that is always on. It tells a hung
     /// satellite from a healthy one.
     pub canary: Option<CanaryConfig>,
+    /// Measures what really gets through to a device behind the satellite.
+    /// Without it the page shows only what the radios claim.
+    pub speedtest: Option<SpeedtestConfig>,
+    #[serde(default)]
+    pub controls: ControlsConfig,
     /// Names for satellites, by MAC address.
     #[serde(default)]
     pub satellite_names: HashMap<Mac, String>,
@@ -67,6 +72,49 @@ pub struct CanaryConfig {
     pub port: u16,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SpeedtestConfig {
+    /// A wired device behind the satellite that runs `iperf3 --server`.
+    pub host: String,
+    #[serde(default = "d_iperf_port")]
+    pub port: u16,
+    /// 0: only when somebody presses the button.
+    #[serde(default = "d_every")]
+    pub every_minutes: u32,
+    #[serde(default = "d_seconds")]
+    pub seconds: u32,
+    /// What the slowest cable on the way can carry. The satellite's link may
+    /// be faster than any test over that cable can show.
+    #[serde(default = "d_wired_limit")]
+    pub wired_limit_mbps: u32,
+    /// Skip a scheduled test while anyone on the network is connected to one
+    /// of these ports on this machine, such as a video server's.
+    #[serde(default)]
+    pub skip_while_in_use: Vec<u16>,
+}
+
+/// Which buttons work. All are off unless turned on.
+#[derive(Debug, Clone, Copy, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ControlsConfig {
+    pub disconnect: bool,
+    pub reboot_satellite: bool,
+    pub reboot_router: bool,
+}
+
+fn d_iperf_port() -> u16 {
+    5201
+}
+fn d_every() -> u32 {
+    60
+}
+fn d_seconds() -> u32 {
+    5
+}
+fn d_wired_limit() -> u32 {
+    940
+}
 fn d_user() -> String {
     "root".into()
 }
@@ -103,6 +151,14 @@ impl Config {
         if !(5..=300).contains(&c.router.poll_interval_s) {
             bail!("router.poll_interval_s must be between 5 and 300");
         }
+        if let Some(s) = &c.speedtest {
+            if s.host.is_empty() || s.host.starts_with('-') {
+                bail!("speedtest.host must be a plain name or address");
+            }
+            if !(1..=30).contains(&s.seconds) || (s.every_minutes != 0 && !(10..=1440).contains(&s.every_minutes)) {
+                bail!("speedtest.seconds must be 1 to 30, and speedtest.every_minutes 0 or 10 to 1440");
+            }
+        }
         if c.history.keep_days == 0 {
             bail!("history.keep_days must be at least 1");
         }
@@ -129,6 +185,15 @@ impl Config {
             server: ServerConfig { bind: "127.0.0.1".into(), ..ServerConfig::default() },
             history: HistoryConfig { database: ":memory:".into(), keep_days: 30 },
             canary: Some(CanaryConfig { host: "demo".into(), port: 1 }),
+            speedtest: Some(SpeedtestConfig {
+                host: "demo".into(),
+                port: d_iperf_port(),
+                every_minutes: d_every(),
+                seconds: d_seconds(),
+                wired_limit_mbps: d_wired_limit(),
+                skip_while_in_use: vec![],
+            }),
+            controls: ControlsConfig { disconnect: true, reboot_satellite: true, reboot_router: true },
             satellite_names: HashMap::new(),
             aliases_file: None,
         }

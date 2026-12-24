@@ -13,7 +13,8 @@ use std::time::Duration;
 
 /// In order. A database's `user_version` says how many it has had. Never
 /// change one that has shipped; add another.
-const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_initial.sql")];
+const MIGRATIONS: &[&str] =
+    &[include_str!("../migrations/0001_initial.sql"), include_str!("../migrations/0002_speed_and_actions.sql")];
 
 /// Devices first seen this soon after the first ones are known, not new.
 const SETTLING_S: i64 = 86_400;
@@ -111,6 +112,124 @@ impl Store {
             params![mac.to_string(), now],
         )?;
         Ok(n > 0)
+    }
+
+    /// Returns the new row's id.
+    pub fn add_speed_test(&self, t: &SpeedTest) -> anyhow::Result<i64> {
+        let conn = self.conn();
+        conn.execute(
+            "INSERT INTO speed_tests (at, satellite, mbps, retransmits, seconds, negotiated_mbps, skipped, requested)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            params![
+                t.at,
+                t.satellite.map(|m| m.to_string()),
+                t.mbps,
+                t.retransmits,
+                t.seconds,
+                t.negotiated_mbps,
+                t.skipped,
+                t.requested
+            ],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Runs and skipped runs with `from <= at`, oldest first.
+    pub fn speed_tests(&self, from: Ts) -> anyhow::Result<Vec<SpeedTest>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached(
+            "SELECT id, at, satellite, mbps, retransmits, seconds, negotiated_mbps, skipped, requested
+             FROM speed_tests WHERE at >= ?1 ORDER BY at, id",
+        )?;
+        let mut rows = q.query([from])?;
+        let mut out = vec![];
+        while let Some(r) = rows.next()? {
+            out.push(SpeedTest {
+                id: r.get(0)?,
+                at: r.get(1)?,
+                satellite: r.get::<_, Option<String>>(2)?.map(|m| m.parse()).transpose()?,
+                mbps: r.get(3)?,
+                retransmits: r.get(4)?,
+                seconds: r.get(5)?,
+                negotiated_mbps: r.get(6)?,
+                skipped: r.get(7)?,
+                requested: r.get(8)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// `id == 0` inserts and returns the new id; otherwise that row's outcome
+    /// is brought up to date.
+    pub fn save_action(&self, a: &Action) -> anyhow::Result<i64> {
+        let conn = self.conn();
+        if a.id == 0 {
+            conn.execute(
+                "INSERT INTO actions (at, kind, mac, name, outcome, detail, finished_at, walk_saved)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                params![
+                    a.at,
+                    to_text(&a.kind)?,
+                    a.mac.map(|m| m.to_string()),
+                    a.name,
+                    to_text(&a.outcome)?,
+                    a.detail,
+                    a.finished_at,
+                    a.walk_saved
+                ],
+            )?;
+            return Ok(conn.last_insert_rowid());
+        }
+        let n = conn.execute(
+            "UPDATE actions SET outcome = ?2, detail = ?3, finished_at = ?4, walk_saved = ?5 WHERE id = ?1",
+            params![a.id, to_text(&a.outcome)?, a.detail, a.finished_at, a.walk_saved],
+        )?;
+        if n == 0 {
+            bail!("no action {}", a.id);
+        }
+        Ok(a.id)
+    }
+
+    /// Newest first.
+    pub fn actions(&self, limit: u32) -> anyhow::Result<Vec<Action>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached(
+            "SELECT id, at, kind, mac, name, outcome, detail, finished_at, walk_saved
+             FROM actions ORDER BY at DESC, id DESC LIMIT ?1",
+        )?;
+        let mut rows = q.query([limit])?;
+        let mut out = vec![];
+        while let Some(r) = rows.next()? {
+            out.push(Action {
+                id: r.get(0)?,
+                at: r.get(1)?,
+                kind: from_text(r.get(2)?)?,
+                mac: r.get::<_, Option<String>>(3)?.map(|m| m.parse()).transpose()?,
+                name: r.get(4)?,
+                outcome: from_text(r.get(5)?)?,
+                detail: r.get(6)?,
+                finished_at: r.get(7)?,
+                walk_saved: r.get(8)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Of all time. Requests the router did not take do not count.
+    pub fn action_counts(&self) -> anyhow::Result<ActionCounts> {
+        let count = |kind| {
+            Ok::<_, anyhow::Error>(self.conn().query_row(
+                "SELECT count(*) FROM actions WHERE kind = ?1 AND outcome <> 'failed'",
+                [to_text(&kind)?],
+                |r| r.get(0),
+            )?)
+        };
+        Ok(ActionCounts {
+            satellite_reboots: count(ActionKind::RebootSatellite)?,
+            router_reboots: count(ActionKind::RebootRouter)?,
+            disconnects: count(ActionKind::Disconnect)?,
+            walks_saved: self.conn().query_row("SELECT count(*) FROM actions WHERE walk_saved", [], |r| r.get(0))?,
+        })
     }
 
     /// Repeats a delete that ends in `LIMIT ?1` until nothing is left,
@@ -233,6 +352,15 @@ impl History for Store {
         Ok(out)
     }
 
+    fn reboot_requested(&self, satellite: &Mac, from: Ts, to: Ts) -> anyhow::Result<bool> {
+        Ok(self.conn().query_row(
+            "SELECT EXISTS (SELECT 1 FROM actions WHERE at BETWEEN ?2 AND ?3 AND outcome <> 'failed'
+                 AND (kind = 'reboot_router' OR (kind = 'reboot_satellite' AND mac = ?1)))",
+            params![satellite.to_string(), from, to],
+            |r| r.get(0),
+        )?)
+    }
+
     fn prune(&self, now: Ts, days: u32) -> anyhow::Result<()> {
         let cut = now - i64::from(days) * 86_400;
         let satellites: Vec<String> = {
@@ -248,6 +376,10 @@ impl History for Store {
                 &[&cut, s],
             )?;
         }
+        self.delete_all(
+            "DELETE FROM speed_tests WHERE id IN (SELECT id FROM speed_tests WHERE at < ?2 LIMIT ?1)",
+            &[&cut],
+        )?;
         self.delete_all("DELETE FROM events WHERE id IN (SELECT id FROM events WHERE at < ?2 LIMIT ?1)", &[&cut])?;
         self.delete_all(
             "DELETE FROM outages WHERE id IN (SELECT id FROM outages WHERE ended_at < ?2 LIMIT ?1)",
@@ -400,6 +532,85 @@ mod tests {
         s.note_devices(1600, &[m]).unwrap();
         s.note_devices(1610, &[m]).unwrap();
         assert_eq!(writes(), before + 1);
+    }
+
+    #[test]
+    fn speed_tests_come_back_as_saved() {
+        let s = Store::open(Path::new(":memory:")).unwrap();
+        let done = SpeedTest {
+            id: 0,
+            at: 2000,
+            satellite: Some("00:00:5e:00:53:10".parse().unwrap()),
+            mbps: Some(905.5),
+            retransmits: Some(12),
+            seconds: Some(5.0),
+            negotiated_mbps: Some(1921),
+            skipped: None,
+            requested: true,
+        };
+        let skipped = SpeedTest {
+            at: 1000,
+            satellite: None,
+            mbps: None,
+            retransmits: None,
+            seconds: None,
+            negotiated_mbps: None,
+            skipped: Some("Somebody is watching TV.".into()),
+            requested: false,
+            ..done.clone()
+        };
+        let a = s.add_speed_test(&done).unwrap();
+        let b = s.add_speed_test(&skipped).unwrap();
+        assert_eq!(s.speed_tests(0).unwrap(), [SpeedTest { id: b, ..skipped }, SpeedTest { id: a, ..done.clone() }]);
+        s.prune(1500 + 86_400, 1).unwrap();
+        assert_eq!(s.speed_tests(0).unwrap(), [SpeedTest { id: a, ..done }]);
+    }
+
+    #[test]
+    fn actions_are_kept_counted_and_excuse_outages() {
+        let s = Store::open(Path::new(":memory:")).unwrap();
+        let (sat, other): (Mac, Mac) = ("00:00:5e:00:53:10".parse().unwrap(), "00:00:5e:00:53:11".parse().unwrap());
+        let mut a = Action {
+            id: 0,
+            at: 1000,
+            kind: ActionKind::RebootSatellite,
+            mac: Some(sat),
+            name: "Upstairs".into(),
+            outcome: ActionOutcome::Sent,
+            detail: None,
+            finished_at: None,
+            walk_saved: false,
+        };
+        a.id = s.save_action(&a).unwrap();
+        assert!(s.reboot_requested(&sat, 900, 1100).unwrap());
+        assert!(!s.reboot_requested(&other, 900, 1100).unwrap());
+        assert!(!s.reboot_requested(&sat, 1001, 1100).unwrap());
+        (a.outcome, a.finished_at, a.walk_saved) = (ActionOutcome::Done, Some(1200), true);
+        assert_eq!(s.save_action(&a).unwrap(), a.id);
+
+        let refused = Action {
+            id: 0,
+            at: 2000,
+            kind: ActionKind::RebootRouter,
+            mac: None,
+            outcome: ActionOutcome::Failed,
+            walk_saved: false,
+            ..a.clone()
+        };
+        s.save_action(&refused).unwrap();
+        assert!(!s.reboot_requested(&sat, 1900, 2100).unwrap());
+        s.save_action(&Action { at: 3000, outcome: ActionOutcome::Sent, ..refused.clone() }).unwrap();
+        assert!(s.reboot_requested(&other, 2900, 3100).unwrap());
+
+        s.prune(100 * 86_400, 30).unwrap();
+        let all = s.actions(10).unwrap();
+        assert_eq!(all.iter().map(|x| x.at).collect::<Vec<_>>(), [3000, 2000, 1000]);
+        assert_eq!(all[2], a);
+        assert_eq!(
+            s.action_counts().unwrap(),
+            ActionCounts { satellite_reboots: 1, router_reboots: 1, disconnects: 0, walks_saved: 1 }
+        );
+        assert!(s.save_action(&Action { id: 99, ..a }).is_err());
     }
 
     #[test]

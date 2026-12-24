@@ -28,5 +28,23 @@ keep_days = 30
 host = "192.168.1.50"
 port = 22
 
+# Measures the link by sending data through it for a few seconds. The device
+# behind the satellite must be wired and run: iperf3 --server
+[speedtest]
+host = "192.168.1.50"
+port = 5201
+every_minutes = 60
+seconds = 5
+# The slowest cable on the way. A 1 Gbit/s port carries about 940 Mbit/s.
+wired_limit_mbps = 940
+# Skip a scheduled test while someone uses these ports on this machine.
+skip_while_in_use = []
+
+# Buttons that act on the network. Each stays off until you turn it on.
+[controls]
+disconnect = false
+reboot_satellite = false
+reboot_router = false
+
 [satellite_names]
 "00:00:5e:00:53:10" = "Upstairs"

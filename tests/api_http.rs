@@ -7,8 +7,10 @@ use axum::Router;
 use http_body_util::BodyExt;
 use phoniquiti::api::{router, AppState};
 use phoniquiti::config::ServerConfig;
+use phoniquiti::control::{Controls, Nobody};
 use phoniquiti::history::History;
 use phoniquiti::model::*;
+use phoniquiti::speedtest::SpeedTests;
 use phoniquiti::store::Store;
 use serde_json::{json, Value};
 use std::net::SocketAddr;
@@ -31,7 +33,7 @@ fn now() -> Ts {
 
 fn snapshot(last_good_poll: Option<Ts>) -> Snapshot {
     Snapshot {
-        version: "0.0.0.1",
+        version: phoniquiti::version::VERSION,
         demo: false,
         // What a poller that got stuck right after a good poll left behind.
         freshness: Freshness {
@@ -87,10 +89,17 @@ struct Net {
     live: watch::Sender<Arc<Snapshot>>,
 }
 
+/// No speed test, and every button off.
+fn app_state(live: watch::Receiver<Arc<Snapshot>>, store: Arc<Store>, server: ServerConfig) -> AppState {
+    let speed = SpeedTests::start(None, store.clone(), live.clone(), false);
+    let controls = Controls::start(Default::default(), Arc::new(Nobody), store.clone(), live.clone());
+    AppState { live, store, server: Arc::new(server), speed, controls }
+}
+
 fn net_with(server: ServerConfig) -> Net {
     let store = Arc::new(Store::open(Path::new(":memory:")).unwrap());
     let (live, rx) = watch::channel(Arc::new(snapshot(Some(now() - 5))));
-    let app = router(AppState { live: rx, store: store.clone(), server: Arc::new(server) }).unwrap();
+    let app = router(app_state(rx, store.clone(), server)).unwrap();
     Net { app, store, live }
 }
 
@@ -340,14 +349,21 @@ async fn outages_and_events() {
 #[tokio::test]
 async fn the_page_and_its_files() {
     let n = net();
-    for (path, kind) in [
-        ("/", "text/html; charset=utf-8"),
-        ("/status.css", "text/css; charset=utf-8"),
-        ("/status.js", "text/javascript; charset=utf-8"),
-        ("/icon.svg", "image/svg+xml"),
-    ] {
+    const JS: &str = "text/javascript; charset=utf-8";
+    const CSS: &str = "text/css; charset=utf-8";
+    let mut files = vec![
+        ("/".to_string(), "text/html; charset=utf-8"),
+        ("/icon.svg".into(), "image/svg+xml"),
+        ("/app.js".into(), JS),
+        ("/app.css".into(), CSS),
+        ("/core.js".into(), JS),
+    ];
+    for panel in ["header", "topology", "backhaul", "clients", "outages", "controls"] {
+        files.extend([(format!("/{panel}.js"), JS), (format!("/{panel}.css"), CSS)]);
+    }
+    for (path, kind) in &files {
         let r = n.get(path).await;
-        assert_eq!((r.status, r.headers["content-type"].to_str().unwrap()), (StatusCode::OK, kind), "{path}");
+        assert_eq!((r.status, r.headers["content-type"].to_str().unwrap()), (StatusCode::OK, *kind), "{path}");
         // Nothing from elsewhere, nothing the policy would block, and no way
         // for a device's name to become markup.
         let text = String::from_utf8(r.body).unwrap().replace("http://www.w3.org/2000/svg", "");
@@ -384,7 +400,7 @@ async fn a_broken_history_is_an_error_not_an_empty_answer() {
     let store = Arc::new(Store::open(&path).unwrap());
     rusqlite::Connection::open(&path).unwrap().execute_batch("DROP TABLE events").unwrap();
     let (live, rx) = watch::channel(Arc::new(snapshot(None)));
-    let app = router(AppState { live: rx, store: store.clone(), server: Default::default() }).unwrap();
+    let app = router(app_state(rx, store.clone(), ServerConfig::default())).unwrap();
     let n = Net { app, store, live };
     n.get("/api/events").await.is_error(500, "history");
     assert_eq!(n.get("/api/state").await.status, 200);
@@ -482,7 +498,7 @@ async fn bad_settings_stop_the_start() {
     let start = |server| {
         let (_, live) = watch::channel(Arc::new(snapshot(None)));
         let store = Arc::new(Store::open(Path::new(":memory:")).unwrap());
-        router(AppState { live, store, server: Arc::new(server) })
+        router(app_state(live, store, server))
     };
     let e = start(ServerConfig { allow_ranges: vec!["100.64.0.0".into()], ..Default::default() }).unwrap_err();
     assert!(format!("{e:#}").contains("server.allow_ranges"), "{e:#}");

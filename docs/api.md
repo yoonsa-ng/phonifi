@@ -8,7 +8,7 @@ are part of this description.
 ## Reading
 
 ### `GET /health`
-`200 {"ok": true, "version": "0.0.0.1"}` as long as the server runs, whatever
+`200 {"ok": true, "version": "0.0.0.2"}` as long as the server runs, whatever
 the router does.
 
 ### `GET /api/state`
@@ -18,7 +18,7 @@ known data and must be shown greyed out, with `freshness.error`.
 
 ```json
 {
-  "version": "0.0.0.1",
+  "version": "0.0.0.2",
   "demo": false,
   "freshness": {"now": 1768440000, "last_good_poll": 1768439995, "age_s": 5,
                 "stale": false, "stale_after_s": 30, "error": null, "problems": []},
@@ -59,6 +59,42 @@ first. `hours` is 1 to 720. More than 1500 points are merged into equal steps
 ### `GET /api/events?limit=100`
 `{"events": [Event, ...]}`, newest first. `limit` is 1 to 500.
 
+### `GET /api/speedtest?hours=24`
+`hours` is 1 to 720.
+
+```json
+{"enabled": true, "running": false, "every_minutes": 60, "wired_limit_mbps": 940,
+ "next_at": 1768443600, "tests": [SpeedTest, ...]}
+```
+
+`tests` is oldest first and includes skipped ones. `enabled` is false without
+`[speedtest]` in the settings; then the rest is null, false or empty.
+`next_at` is null if only the button starts a test.
+
+### `GET /api/score`
+```json
+{"score": 88, "deductions": [
+  {"points": 12, "kind": "outages", "satellite": "00:00:5e:00:53:10",
+   "text": "Upstairs was out 2 times in the last 7 days, 12 min in all"}]}
+```
+
+100 minus the points, never below 0. `score` is null while the state of the
+network is unknown. `kind`: `link_rate`, `signal`, `outages`, `dark_now`.
+Largest deduction first. The rules are in `src/score.rs`.
+
+### `GET /api/actions?limit=50`
+```json
+{"enabled": {"disconnect": true, "reboot_satellite": false, "reboot_router": false},
+ "tested": false,
+ "wait_until": {"router": null, "satellites": {"00:00:5e:00:53:10": 1768440300}},
+ "counts": {"satellite_reboots": 1, "router_reboots": 0, "disconnects": 3, "walks_saved": 1},
+ "actions": [Action, ...]}
+```
+
+Newest first; `limit` is 1 to 500. `wait_until`: a reboot is refused until
+then, because one was sent a moment ago. `tested` is false until the buttons
+have been tried on a real router; the page says so before it asks.
+
 ## Changing
 
 A write must be sent as `Content-Type: application/json`, and an `Origin`
@@ -68,11 +104,19 @@ header, if there is one, must match `Host`.
 Body `{}`. Removes the "new" badge. `200 {"ok": true}`, or `404` for a device
 never seen. The badge disappears within a minute.
 
+### `POST /api/speedtest`
+Body `{}`. Starts a test now. `202 {"ok": true}`; the result appears in the
+list. `409` if one is running, or cannot run now, with the reason.
+
+### `POST /api/actions/disconnect`, `/reboot-satellite`, `/reboot-router`
+Body `{"mac": "...", "confirm": true}`; no `mac` for the router. Without
+`confirm` it is a `400`. `202 {"ok": true, "id": 7}` once the action is
+written down; what became of it appears in the list. `403` if the button is
+turned off in the settings, `404` for a device or satellite that is not
+connected or not known, `409` with the reason if it cannot be done now.
+
 ## Errors
 `{"ok": false, "error": "a sentence for the owner"}` with 400, 403, 404, 405,
-413, 415, 421 or 500. 403: the caller's address is not allowed, or a write came
+409, 413, 415, 421 or 500. 403: the caller's address is not allowed, or a write came
 from another web page. 421: the page was
 opened under a name that is not this server's, or came through a proxy.
-
-## Reserved for later
-`/api/score`, `/api/speedtest`, `/api/actions/*`.

@@ -9,6 +9,7 @@
 
 pub mod api;
 pub mod config;
+pub mod control;
 pub mod demo;
 pub mod health;
 pub mod history;
@@ -17,6 +18,8 @@ pub mod netguard;
 pub mod parse;
 pub mod poll;
 pub mod router;
+pub mod score;
 pub mod source;
+pub mod speedtest;
 pub mod store;
 pub mod version;

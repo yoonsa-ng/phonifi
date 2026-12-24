@@ -472,6 +472,76 @@ pub struct Event {
     pub text: String,
 }
 
+/// One run of the speed test, or the reason it did not run.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct SpeedTest {
+    /// 0 until the store has saved it.
+    pub id: i64,
+    pub at: Ts,
+    pub satellite: Option<Mac>,
+    /// What got through, from the Phoniquiti machine to the device behind the
+    /// satellite. `None` if the test did not finish.
+    pub mbps: Option<f32>,
+    pub retransmits: Option<u32>,
+    pub seconds: Option<f32>,
+    /// `backhaul.tx_mbps` at that moment, to compare with.
+    pub negotiated_mbps: Option<u32>,
+    /// Why there is no result, in a sentence for the owner.
+    pub skipped: Option<String>,
+    /// Somebody pressed the button, as opposed to the schedule.
+    pub requested: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionKind {
+    /// Drops a Wi-Fi device from the router. It may rejoin at once.
+    Disconnect,
+    RebootSatellite,
+    RebootRouter,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionOutcome {
+    /// The router took the request; a reboot is still being waited for.
+    Sent,
+    /// The device was dropped, or the unit went away and came back.
+    Done,
+    /// A reboot was sent, but the unit never went away, or never came back.
+    NoResponse,
+    /// The router did not take the request.
+    Failed,
+}
+
+/// Something the owner told the network to do.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Action {
+    /// 0 until the store has saved it.
+    pub id: i64,
+    pub at: Ts,
+    pub kind: ActionKind,
+    /// `None` for the router.
+    pub mac: Option<Mac>,
+    /// Its name at the time.
+    pub name: String,
+    pub outcome: ActionOutcome,
+    /// More about the outcome, in a sentence for the owner.
+    pub detail: Option<String>,
+    pub finished_at: Option<Ts>,
+    /// A reboot that brought back a satellite which was hung or down: nobody
+    /// had to walk to it.
+    pub walk_saved: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct ActionCounts {
+    pub satellite_reboots: u32,
+    pub router_reboots: u32,
+    pub disconnects: u32,
+    pub walks_saved: u32,
+}
+
 /// What the store remembers about a device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DeviceMemory {

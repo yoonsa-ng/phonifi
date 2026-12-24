@@ -2,8 +2,11 @@
 //! contract.
 
 use crate::config::ServerConfig;
+use crate::control::{self, Controls};
 use crate::model::*;
 use crate::netguard::{is_proxy_header, Guard};
+use crate::score;
+use crate::speedtest::{self, SpeedTests};
 use crate::store::Store;
 use crate::version::VERSION;
 use axum::body::{to_bytes, Body, HttpBody};
@@ -39,6 +42,8 @@ pub struct AppState {
     pub live: watch::Receiver<Arc<Snapshot>>,
     pub store: Arc<Store>,
     pub server: Arc<ServerConfig>,
+    pub speed: Arc<SpeedTests>,
+    pub controls: Arc<Controls>,
 }
 
 /// Needs `into_make_service_with_connect_info::<SocketAddr>()`: a request
@@ -46,20 +51,50 @@ pub struct AppState {
 pub fn router(state: AppState) -> anyhow::Result<Router> {
     let guard = Arc::new(Guard::new(&state.server)?);
     Ok(Router::new()
-        .route("/", page("text/html; charset=utf-8", include_str!("web/index.html")))
-        .route("/status.css", page("text/css; charset=utf-8", include_str!("web/status.css")))
-        .route("/status.js", page("text/javascript; charset=utf-8", include_str!("web/status.js")))
-        .route("/icon.svg", page("image/svg+xml", include_str!("web/icon.svg")))
+        .merge(web_page())
         .route("/health", get(|| async { Json(json!({"ok": true, "version": VERSION})) }))
         .route("/api/state", get(current_state))
         .route("/api/history/backhaul", get(backhaul))
         .route("/api/outages", get(outages))
         .route("/api/events", get(events))
         .route("/api/devices/{mac}/acknowledge", post(acknowledge))
+        .merge(speedtest::routes())
+        .merge(control::routes())
+        .merge(score::routes())
         .fallback(|| async { Refusal::new(StatusCode::NOT_FOUND, "There is nothing at this address.") })
         .method_not_allowed_fallback(|| async { wrong_method() })
         .layer(from_fn_with_state(guard, gate))
         .with_state(state))
+}
+
+/// The page, built into the program.
+fn web_page() -> Router<AppState> {
+    const JS: &str = "text/javascript; charset=utf-8";
+    const CSS: &str = "text/css; charset=utf-8";
+    macro_rules! files {
+        ($($path:literal, $kind:expr, $file:literal;)*) => {
+            Router::new()$(.route($path, page($kind, include_str!(concat!("web/", $file)))))*
+        };
+    }
+    files! {
+        "/", "text/html; charset=utf-8", "index.html";
+        "/icon.svg", "image/svg+xml", "icon.svg";
+        "/app.css", CSS, "app.css";
+        "/app.js", JS, "app.js";
+        "/core.js", JS, "core.js";
+        "/header.css", CSS, "header.css";
+        "/header.js", JS, "header.js";
+        "/topology.css", CSS, "topology.css";
+        "/topology.js", JS, "topology.js";
+        "/backhaul.css", CSS, "backhaul.css";
+        "/backhaul.js", JS, "backhaul.js";
+        "/clients.css", CSS, "clients.css";
+        "/clients.js", JS, "clients.js";
+        "/outages.css", CSS, "outages.css";
+        "/outages.js", JS, "outages.js";
+        "/controls.css", CSS, "controls.css";
+        "/controls.js", JS, "controls.js";
+    }
 }
 
 fn page(content_type: &'static str, body: &'static str) -> MethodRouter<AppState> {
@@ -73,13 +108,13 @@ fn page(content_type: &'static str, body: &'static str) -> MethodRouter<AppState
 
 /// An error answer: a status and a sentence for the owner.
 #[derive(Debug)]
-struct Refusal(StatusCode, String);
+pub(crate) struct Refusal(StatusCode, String);
 
 impl Refusal {
-    fn new(status: StatusCode, why: impl Into<String>) -> Self {
+    pub(crate) fn new(status: StatusCode, why: impl Into<String>) -> Self {
         Refusal(status, why.into())
     }
-    fn bad(why: impl Into<String>) -> Self {
+    pub(crate) fn bad(why: impl Into<String>) -> Self {
         Refusal::new(StatusCode::BAD_REQUEST, why)
     }
 }
@@ -191,17 +226,22 @@ fn the_only(h: &HeaderMap, name: HeaderName) -> Option<&str> {
 // Endpoints
 // ---------------------------------------------------------------------------
 
-type Answer = Result<Json<Value>, Refusal>;
-type Params = Result<Query<HashMap<String, String>>, QueryRejection>;
+pub(crate) type Answer = Result<Json<Value>, Refusal>;
+pub(crate) type Params = Result<Query<HashMap<String, String>>, QueryRejection>;
 
-fn now() -> Ts {
+pub(crate) fn now() -> Ts {
     chrono::Utc::now().timestamp()
 }
 
 async fn current_state(State(s): State<AppState>) -> Json<Snapshot> {
+    Json(snapshot(&s))
+}
+
+/// The current picture, with its age worked out for this moment.
+pub(crate) fn snapshot(s: &AppState) -> Snapshot {
     let mut snapshot = Snapshot::clone(&s.live.borrow());
     refresh(&mut snapshot.freshness, now());
-    Json(snapshot)
+    snapshot
 }
 
 /// Ages the freshness to `now`. The poller's own verdict is not trusted: it
@@ -252,18 +292,23 @@ async fn acknowledge(State(s): State<AppState>, path: Result<Path<String>, PathR
 
 const NOT_A_MAC: &str = "This is not a MAC address like 00:00:5e:00:53:10.";
 
-fn mac(s: &str) -> Result<Mac, Refusal> {
+pub(crate) fn mac(s: &str) -> Result<Mac, Refusal> {
     s.parse().map_err(|_| Refusal::bad(NOT_A_MAC))
 }
 
-fn readable(params: Params) -> Result<HashMap<String, String>, Refusal> {
+pub(crate) fn readable(params: Params) -> Result<HashMap<String, String>, Refusal> {
     match params {
         Ok(Query(q)) => Ok(q),
         Err(_) => Err(Refusal::bad("The part of the address after the question mark makes no sense.")),
     }
 }
 
-fn number(q: &HashMap<String, String>, name: &str, default: i64, allowed: RangeInclusive<i64>) -> Result<i64, Refusal> {
+pub(crate) fn number(
+    q: &HashMap<String, String>,
+    name: &str,
+    default: i64,
+    allowed: RangeInclusive<i64>,
+) -> Result<i64, Refusal> {
     let Some(text) = q.get(name) else { return Ok(default) };
     text.parse().ok().filter(|n| allowed.contains(n)).ok_or_else(|| {
         Refusal::bad(format!("\"{name}\" must be a number from {} to {}.", allowed.start(), allowed.end()))
@@ -271,7 +316,7 @@ fn number(q: &HashMap<String, String>, name: &str, default: i64, allowed: RangeI
 }
 
 /// Database work, off the threads that serve everyone else.
-async fn history<T: Send + 'static>(
+pub(crate) async fn history<T: Send + 'static>(
     s: &AppState,
     work: impl FnOnce(&Store) -> anyhow::Result<T> + Send + 'static,
 ) -> Result<T, Refusal> {

@@ -23,7 +23,13 @@ pub trait History: Send + Sync {
     /// new until acknowledged. Returns what is known about each.
     fn note_devices(&self, now: Ts, present: &[Mac]) -> anyhow::Result<HashMap<Mac, DeviceMemory>>;
 
-    /// Drop everything older than `days`. Devices are kept.
+    /// Whether the owner asked, in `from..=to`, for a reboot that takes this
+    /// satellite down: its own or the router's.
+    fn reboot_requested(&self, _satellite: &Mac, _from: Ts, _to: Ts) -> anyhow::Result<bool> {
+        Ok(false)
+    }
+
+    /// Drop everything older than `days`. Devices and actions are kept.
     fn prune(&self, now: Ts, days: u32) -> anyhow::Result<()>;
 }
 
