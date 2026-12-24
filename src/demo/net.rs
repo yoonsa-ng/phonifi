@@ -270,6 +270,11 @@ pub const GHOST: Mac = Mac([0x02, 0, 0x5e, 0, 0x53, 0x53]);
 /// Goes up in the evening and comes down in the morning.
 pub const WANDERER: Mac = Mac([0x02, 0, 0x5e, 0, 0x53, 0x4f]);
 pub const COMMUTERS: [u8; 2] = [0x40, 0x41];
+/// Whose the devices are, by the last byte of their addresses.
+pub const OWNERS: [(u8, &str); 7] =
+    [(0x40, "Sam"), (0x41, "Sam"), (0x43, "Sam"), (0x4e, "Robin"), (0x4f, "Robin"), (0x53, "Alex"), (0x57, "Alex")];
+/// Their absence is worth a warning.
+pub const WATCHED: [u8; 2] = [0x4c, 0x55];
 
 #[rustfmt::skip]
 pub static DEVICES: [Dev; 24] = {

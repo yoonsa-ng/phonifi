@@ -334,22 +334,28 @@ fn damaged_files_are_reported() {
 fn labels_are_kept() {
     let (_dir, path) = place();
     let s = Store::open(&path).unwrap();
-    let name = |n: &str| Some(Some(n.to_string()));
-    assert!(!s.set_label(&mac(0x21), name("Lamp"), None, T0).unwrap(), "never seen");
+    let name = |n: &str| LabelChange { name: Some(Some(n.to_string())), ..Default::default() };
+    assert!(!s.set_label(&mac(0x21), name("Lamp"), T0).unwrap(), "never seen");
     assert!(s.labels().is_empty());
     s.note_devices(T0, &[mac(0x20)]).unwrap();
     assert!(s.note_devices(T0 + 2 * DAY, &[mac(0x21), mac(0x22)]).unwrap()[&mac(0x21)].is_new);
 
-    assert!(s.set_label(&mac(0x21), name("Lamp"), None, T0).unwrap());
-    assert!(s.set_label(&mac(0x21), None, Some(Some(Kind::Printer3d)), T0).unwrap());
-    assert!(s.set_label(&mac(0x22), name("Gone"), None, T0).unwrap());
-    assert!(s.set_label(&mac(0x22), Some(None), Some(None), T0).unwrap());
+    assert!(s.set_label(&mac(0x21), name("Lamp"), T0).unwrap());
+    assert!(s
+        .set_label(&mac(0x21), LabelChange { kind: Some(Some(Kind::Printer3d)), ..Default::default() }, T0)
+        .unwrap());
+    assert!(s.set_label(&mac(0x22), name("Gone"), T0).unwrap());
+    assert!(s.set_label(&mac(0x22), LabelChange { name: Some(None), ..Default::default() }, T0).unwrap());
+    let sams = LabelChange { owner: Some(Some("Sam".into())), watched: Some(true), ..Default::default() };
+    assert!(s.set_label(&mac(0x21), sams, T0).unwrap());
     let known = s.note_devices(T0 + 2 * DAY, &[mac(0x21)]).unwrap();
     assert!(!known[&mac(0x21)].is_new, "who names a device knows it");
     s.prune(T0 + 900 * DAY, 1).unwrap();
 
     let before = s.labels();
-    assert_eq!(before[&mac(0x21)], Label { name: Some("Lamp".into()), kind: Some(Kind::Printer3d) });
+    let lamp =
+        Label { name: Some("Lamp".into()), kind: Some(Kind::Printer3d), owner: Some("Sam".into()), watched: true };
+    assert_eq!(before[&mac(0x21)], lamp);
     assert_eq!(before.len(), 1);
     drop(s);
     assert_eq!(Store::open(&path).unwrap().labels(), before);
@@ -366,11 +372,20 @@ fn what_0_0_0_6_added() {
         ts,
         mac: mac(n),
         satellite,
+        link: Some(Link::Wifi),
+        band: Some(Band::G5),
+        port: None,
         signal: v(-50.0),
         tx_bytes: Some(1 << 40),
         rx_bytes: None,
     };
     let slots = [slot(T0, 0x21, None), slot(T0, 0x22, Some(mac(0x10))), slot(T0 + 300, 0x21, None)];
+    // One from before 0.0.0.8, and one on a cable.
+    let slots = [
+        DeviceSlot { link: None, band: None, ..slots[0].clone() },
+        DeviceSlot { link: Some(Link::Wired), band: None, port: Some(2), signal: None, ..slots[1].clone() },
+        slots[2].clone(),
+    ];
     {
         let s = Store::open(&path).unwrap();
         s.record_router_minute(&router).unwrap();

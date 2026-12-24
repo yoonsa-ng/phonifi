@@ -88,6 +88,7 @@ fn snapshot(upstairs: SatState) -> Snapshot {
             client(NAS, "NAS", Link::Wired, None),
             client(PHONE_UPSTAIRS, "Green phone", Link::Wifi, Some(UPSTAIRS)),
         ],
+        missing: vec![],
     }
 }
 

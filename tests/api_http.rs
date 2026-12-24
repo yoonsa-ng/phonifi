@@ -72,6 +72,7 @@ fn snapshot(last_good_poll: Option<Ts>) -> Snapshot {
             first_seen: Some(1_700_000_000),
             ..ClientView::new(mac(0x21), "<img src=x onerror=alert(1)>".into(), NameSource::Dhcp, Link::Wifi)
         }],
+        missing: vec![],
     }
 }
 
@@ -194,7 +195,7 @@ async fn state_is_as_documented() {
     assert_eq!((r.status, r.headers["cache-control"].to_str().unwrap()), (StatusCode::OK, "no-store"));
     let v = r.json();
     let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(" ");
-    assert_eq!(keys(&v), "clients demo freshness internet router satellites version");
+    assert_eq!(keys(&v), "clients demo freshness internet missing router satellites version");
     assert_eq!(keys(&v["freshness"]), "age_s error last_good_poll now problems stale stale_after_s");
     let s = &v["satellites"][0];
     assert_eq!((&s["mac"], &s["state"], &s["failing"]), (&json!(SATELLITE), &json!("degraded"), &json!(["canary"])));
@@ -361,9 +362,12 @@ async fn the_past_of_devices_and_the_router() {
         ts,
         mac: mac(n),
         satellite,
+        link: Some(if n == 0x33 { Link::Wired } else { Link::Wifi }),
+        band: None,
+        port: (n == 0x33).then_some(3),
         signal: Some(MinAvgMax { min: 50.0, avg: 60.0, max: 70.0 }),
         tx_bytes: Some(1000),
-        rx_bytes: None,
+        rx_bytes: Some(500),
     };
     n.store.note_devices(slot_at, &[mac(0x21), mac(0x33)]).unwrap();
     n.store.remember_names(&[(mac(0x33), "Old phone".into(), Some(Kind::Phone))]).unwrap();
@@ -389,6 +393,9 @@ async fn the_past_of_devices_and_the_router() {
     let spans = lane["spans"].as_array().unwrap();
     assert_eq!(spans[0], json!({"from": slot_at, "to": slot_at + 300, "satellite": SATELLITE}));
     assert_eq!(spans[1]["satellite"], Value::Null);
+    let old = v["devices"].as_array().unwrap().iter().find(|d| d["mac"] == gone).unwrap().clone();
+    let jack = json!({"from": slot_at, "to": slot_at + 300, "satellite": null, "port": 3});
+    assert_eq!((&lane["jacks"], &old["jacks"]), (&json!([]), &json!([jack])));
     assert_eq!(
         (&v["satellites"][0]["mac"], &v["internet"], &v["router"]),
         (&json!(SATELLITE), &Value::Null, &json!([]))
@@ -399,6 +406,28 @@ async fn the_past_of_devices_and_the_router() {
     let v = n.get("/api/timeline?hours=1").await.json();
     assert_eq!(v["unwatched"]["router"][0]["to"], json!(slot_at - 300));
     assert_eq!(v["unwatched"]["devices"][0]["to"], json!(slot_at));
+
+    // Who moved how much, the busiest first.
+    let v = n.get("/api/usage?hours=1").await.json();
+    let used: Vec<_> = v["devices"].as_array().unwrap().iter().map(|d| (&d["mac"], &d["tx_bytes"])).collect();
+    assert_eq!(used, [(&json!(phone), &json!(2000)), (&json!(gone), &json!(1000))]);
+    assert_eq!(v["devices"][1]["name"], "Old phone");
+
+    // One moment, as the map shows it.
+    n.store.record_minute(&minute(slot_at + 60, 1200.0)).unwrap();
+    let v = n.get(&format!("/api/moment?at={}", slot_at + 299)).await.json();
+    assert_eq!((&v["from"], &v["to"], &v["watched"]), (&json!(slot_at), &json!(slot_at + 300), &json!(true)));
+    let of = |v: &Value, mac: &str| v["clients"].as_array().unwrap().iter().find(|c| c["mac"] == mac).unwrap().clone();
+    let c = of(&v, phone);
+    assert_eq!((&c["satellite"], &c["link"], &c["signal_score"]), (&json!(SATELLITE), &json!("wifi"), &json!(60)));
+    assert_eq!(c["signal_dbm"], Value::Null);
+    let c = of(&v, gone);
+    assert_eq!((&c["name"], &c["link"], &c["port"]), (&json!("Old phone"), &json!("wired"), &json!(3)));
+    let s = &v["satellites"][0];
+    assert_eq!((&s["mac"], &s["state"], &s["backhaul"]["tx_mbps"]), (&json!(SATELLITE), &json!("up"), &json!(1200.0)));
+    assert_eq!((&v["router"]["reachable"], &v["internet"]), (&json!(true), &Value::Null));
+    let v = n.get(&format!("/api/moment?at={}", slot_at - 3600)).await.json();
+    assert_eq!((&v["watched"], &v["clients"], &v["router"]["reachable"]), (&json!(false), &json!([]), &json!(false)));
 
     let air = AirMinute {
         chip: "wifi1".into(),
@@ -476,12 +505,15 @@ async fn the_page_and_its_files() {
         ("/kinds.js".into(), JS),
         ("/pages.css".into(), CSS),
         ("/device.js".into(), JS),
+        ("/path.js".into(), JS),
+        ("/people.js".into(), JS),
+        ("/active.js".into(), JS),
         ("/internet.js".into(), JS),
         ("/router.js".into(), JS),
         ("/timeline.js".into(), JS),
         ("/wifi.js".into(), JS),
     ];
-    for panel in ["chart", "header", "topology", "backhaul", "clients", "outages", "controls", "extras"] {
+    for panel in ["chart", "header", "topology", "rail", "backhaul", "clients", "outages", "controls", "extras"] {
         files.extend([(format!("/{panel}.js"), JS), (format!("/{panel}.css"), CSS)]);
     }
     for (path, kind) in &files {
@@ -806,7 +838,24 @@ async fn devices_can_be_named_on_the_page() {
     let c = device().await;
     assert_eq!((&c["name_source"], &c["kind"], &c["kind_source"]), (&json!("dhcp"), &Value::Null, &Value::Null));
 
-    for bad in ["", "[]", "{}", "{\"name\": 5}", "{\"kind\": \"spaceship\"}", "{\"kind\": 5}", "{\"nmae\": \"x\"}"] {
+    set(json!({"owner": " Sam ", "watched": true})).await;
+    let c = device().await;
+    assert_eq!((&c["owner"], &c["watched"], &c["name_source"]), (&json!("Sam"), &json!(true), &json!("dhcp")));
+    set(json!({"owner": null, "watched": false})).await;
+    let c = device().await;
+    assert_eq!((&c["owner"], &c["watched"]), (&Value::Null, &json!(false)));
+
+    for bad in [
+        "{\"watched\": 1}",
+        "{\"owner\": 5}",
+        "",
+        "[]",
+        "{}",
+        "{\"name\": 5}",
+        "{\"kind\": \"spaceship\"}",
+        "{\"kind\": 5}",
+        "{\"nmae\": \"x\"}",
+    ] {
         assert_eq!(n.send(&line, &[JSON], bad).await.status, 400, "{bad}");
     }
     let stranger = format!("POST /api/devices/{}/label", mac(0x99));
@@ -817,6 +866,31 @@ async fn devices_can_be_named_on_the_page() {
     n.send(&line, &foreign, r#"{"name": "x"}"#).await.is_error(403, "Another web page");
     n.send(&line, &[("content-type", "text/plain")], r#"{"name": "x"}"#).await.is_error(415, "JSON");
     assert!(n.store.labels().is_empty());
+}
+
+#[tokio::test]
+async fn a_watched_device_that_is_gone() {
+    let n = net();
+    let missing = || async { n.get("/api/state").await.json()["missing"].clone() };
+    let left_at = now() - 7200;
+    n.store.note_devices(left_at, &[mac(0x21), mac(0x44)]).unwrap();
+    n.store.remember_names(&[(mac(0x44), "NAS".into(), None)]).unwrap();
+    assert_eq!(missing().await, json!([]));
+    for last in [0x21, 0x44] {
+        let watch = LabelChange { watched: Some(true), ..Default::default() };
+        assert!(n.store.set_label(&mac(last), watch, now()).unwrap());
+    }
+    // The other one is connected. Without an event, the time is when it was
+    // last seen.
+    assert_eq!(missing().await, json!([{"mac": mac(0x44), "name": "NAS", "since": left_at}]));
+    let e = Event { at: left_at + 60, kind: EventKind::Left, mac: Some(mac(0x44)), text: "NAS left".into() };
+    n.store.record_event(&e).unwrap();
+    assert_eq!(missing().await[0]["since"], json!(left_at + 60));
+    // Its satellite is out, say: it has an excuse, but not for ever.
+    n.store.save_here(&[(mac(0x44), Some(Here { since: left_at, witnessed: true }))]).unwrap();
+    assert_eq!(missing().await[0]["name"], "NAS");
+    n.store.note_devices(now() - 60, &[mac(0x44)]).unwrap();
+    assert_eq!(missing().await, json!([]));
 }
 
 /// The page has a word and a drawing for everything a device can be.

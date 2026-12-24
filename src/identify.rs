@@ -55,6 +55,8 @@ pub fn put_label(c: &mut ClientView, label: Option<&Label>) {
     let automatic = c.automatic.kind.zip(c.automatic.kind_source);
     let kind = kind.or_else(|| [from_name(), automatic].into_iter().flatten().reduce(sharper));
     (c.kind, c.kind_source) = kind.unzip();
+    c.owner = label.and_then(|l| l.owner.clone());
+    c.watched = label.is_some_and(|l| l.watched);
     (c.name, c.name_source) = match name {
         Some(name) => (name, NameSource::Owner),
         None => (c.automatic.name.clone(), c.automatic.name_source),

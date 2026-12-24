@@ -18,6 +18,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0002_speed_and_actions.sql"),
     include_str!("../migrations/0003_labels.sql"),
     include_str!("../migrations/0004_internet_router_devices.sql"),
+    include_str!("../migrations/0005_people_and_ports.sql"),
 ];
 
 /// Devices first seen this soon after the first ones are known, not new.
@@ -190,7 +191,8 @@ impl Store {
     pub fn device_slots(&self, mac: Option<&Mac>, from: Ts, to: Ts) -> anyhow::Result<Vec<DeviceSlot>> {
         let conn = self.conn();
         let mut q = conn.prepare_cached(&format!(
-            "SELECT ts, mac, satellite, signal_min, signal_avg, signal_max, tx_bytes, rx_bytes FROM device_slots
+            "SELECT ts, mac, satellite, signal_min, signal_avg, signal_max, tx_bytes, rx_bytes, link, band, port
+             FROM device_slots
              WHERE ts >= ?1 AND ts < ?2 {} ORDER BY ts, mac",
             if mac.is_some() { "AND mac = ?3" } else { "AND ?3 IS NULL" }
         ))?;
@@ -205,6 +207,9 @@ impl Store {
                 signal: min_avg_max(r, 3)?,
                 tx_bytes: bytes(6)?,
                 rx_bytes: bytes(7)?,
+                link: r.get::<_, Option<String>>(8)?.map(from_text).transpose()?,
+                band: r.get::<_, Option<String>>(9)?.map(from_text).transpose()?,
+                port: r.get(10)?,
             });
         }
         Ok(out)
@@ -224,7 +229,8 @@ impl Store {
     pub fn devices(&self, from: Ts) -> anyhow::Result<Vec<KnownDevice>> {
         let conn = self.conn();
         let mut q = conn.prepare_cached(
-            "SELECT d.mac, coalesce(l.name, d.name), coalesce(l.kind, d.kind), d.first_seen, d.last_seen
+            "SELECT d.mac, coalesce(l.name, d.name), coalesce(l.kind, d.kind), d.first_seen, d.last_seen,
+                    l.owner, coalesce(l.watched, 0)
              FROM devices d LEFT JOIN labels l ON l.mac = d.mac WHERE d.last_seen >= ?1 ORDER BY d.last_seen DESC, d.mac",
         )?;
         let mut rows = q.query([from])?;
@@ -235,6 +241,8 @@ impl Store {
                 name: r.get(1)?,
                 // A type from a later version is no reason to show nothing.
                 kind: r.get::<_, Option<String>>(2)?.and_then(|k| from_text(k).ok()),
+                owner: r.get(5)?,
+                watched: r.get(6)?,
                 first_seen: r.get(3)?,
                 last_seen: r.get(4)?,
             });
@@ -248,20 +256,51 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// Sets a device's name, its type or both. The outer `None` leaves it as
-    /// it is, the inner one takes it off. Who labels a device knows it.
+    /// Watched devices that are gone. A device can have an excuse for a while,
+    /// such as its satellite being out: then `here_since` is still there.
+    pub fn missing(&self, now: Ts) -> anyhow::Result<Vec<Missing>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached(
+            "SELECT d.mac, coalesce(l.name, d.name, d.mac), coalesce(
+                 (SELECT max(e.at) FROM events e WHERE e.mac = d.mac AND e.kind = 'left' AND e.at >= d.last_seen - 900),
+                 d.last_seen)
+             FROM labels l JOIN devices d ON d.mac = l.mac
+             WHERE l.watched = 1 AND (d.here_since IS NULL OR d.last_seen < ?1) ORDER BY 3, 1",
+        )?;
+        let mut rows = q.query([now - AWAY_S])?;
+        let mut out = vec![];
+        while let Some(r) = rows.next()? {
+            out.push(Missing { mac: r.get::<_, String>(0)?.parse()?, name: r.get(1)?, since: r.get(2)? });
+        }
+        Ok(out)
+    }
+
+    /// Bytes to and from each device in the slots from `from` on, the busiest
+    /// first. Devices whose traffic nobody counts are not in it.
+    pub fn usage(&self, from: Ts) -> anyhow::Result<Vec<(Mac, u64, u64)>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached(
+            "SELECT mac, sum(tx_bytes), sum(rx_bytes) FROM device_slots WHERE ts >= ?1 AND tx_bytes IS NOT NULL
+             GROUP BY mac ORDER BY sum(tx_bytes) + sum(rx_bytes) DESC, mac",
+        )?;
+        let mut rows = q.query([from])?;
+        let mut out = vec![];
+        while let Some(r) = rows.next()? {
+            let bytes = |i| Ok::<_, rusqlite::Error>(u64::try_from(r.get::<_, i64>(i)?).unwrap_or(0));
+            out.push((r.get::<_, String>(0)?.parse()?, bytes(1)?, bytes(2)?));
+        }
+        Ok(out)
+    }
+
+    /// Changes what the owner says about a device. Who does that knows it.
     /// `false`: no such device.
-    pub fn set_label(
-        &self,
-        mac: &Mac,
-        name: Option<Option<String>>,
-        kind: Option<Option<Kind>>,
-        now: Ts,
-    ) -> anyhow::Result<bool> {
+    pub fn set_label(&self, mac: &Mac, change: LabelChange, now: Ts) -> anyhow::Result<bool> {
         let mut labels = self.labels.lock().unwrap_or_else(PoisonError::into_inner);
         let mut label = labels.get(mac).cloned().unwrap_or_default();
-        label.name = name.unwrap_or(label.name);
-        label.kind = kind.unwrap_or(label.kind);
+        label.name = change.name.unwrap_or(label.name);
+        label.kind = change.kind.unwrap_or(label.kind);
+        label.owner = change.owner.unwrap_or(label.owner);
+        label.watched = change.watched.unwrap_or(label.watched);
         let gone = label == Label::default();
 
         let mut conn = self.conn();
@@ -274,7 +313,10 @@ impl Store {
             tx.execute("DELETE FROM labels WHERE mac = ?1", [&id])?;
         } else {
             let kind = label.kind.as_ref().map(to_text).transpose()?;
-            tx.execute("REPLACE INTO labels (mac, name, kind) VALUES (?1, ?2, ?3)", params![id, label.name, kind])?;
+            tx.execute(
+                "REPLACE INTO labels (mac, name, kind, owner, watched) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, label.name, kind, label.owner, label.watched],
+            )?;
             tx.execute(ACKNOWLEDGE, params![id, now])?;
         }
         tx.commit()?;
@@ -604,8 +646,8 @@ impl History for Store {
         {
             let mut q = tx.prepare_cached(
                 "INSERT OR REPLACE INTO device_slots
-                     (ts, mac, satellite, signal_min, signal_avg, signal_max, tx_bytes, rx_bytes)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                     (ts, mac, satellite, signal_min, signal_avg, signal_max, tx_bytes, rx_bytes, link, band, port)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
             )?;
             let bytes = |n: Option<u64>| n.map(|n| i64::try_from(n).unwrap_or(i64::MAX));
             for s in slots {
@@ -617,7 +659,10 @@ impl History for Store {
                     s.signal.map(|v| v.avg),
                     s.signal.map(|v| v.max),
                     bytes(s.tx_bytes),
-                    bytes(s.rx_bytes)
+                    bytes(s.rx_bytes),
+                    s.link.as_ref().map(to_text).transpose()?,
+                    s.band.as_ref().map(to_text).transpose()?,
+                    s.port
                 ])?;
             }
         }
@@ -790,12 +835,15 @@ fn migrate(conn: &mut Connection, migrations: &[&str]) -> anyhow::Result<()> {
 }
 
 fn read_labels(conn: &Connection) -> anyhow::Result<HashMap<Mac, Label>> {
-    let mut q = conn.prepare("SELECT mac, name, kind FROM labels")?;
+    let mut q = conn.prepare("SELECT mac, name, kind, owner, watched FROM labels")?;
     let mut rows = q.query([])?;
     let mut out = HashMap::new();
     while let Some(r) = rows.next()? {
         let kind = r.get::<_, Option<String>>(2)?.map(from_text).transpose()?;
-        out.insert(r.get::<_, String>(0)?.parse()?, Label { name: r.get(1)?, kind });
+        out.insert(
+            r.get::<_, String>(0)?.parse()?,
+            Label { name: r.get(1)?, kind, owner: r.get(3)?, watched: r.get(4)? },
+        );
     }
     Ok(out)
 }

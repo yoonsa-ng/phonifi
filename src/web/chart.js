@@ -113,7 +113,7 @@ export function fillLegend(legend, items) {
  * `readout(p)` gives { rows: [[key, number, words]], marks: [{ chart, look, x, y, r }] }.
  * Call `show(d, x)` after every drawing.
  */
-export function crosshair(element, charts, readout) {
+export function crosshair(element, charts, readout, onTime = null) {
   const tip = el("div", "tip");
   tip.hidden = true;
   element.append(tip);
@@ -122,6 +122,7 @@ export function crosshair(element, charts, readout) {
   // It stands at a time, not at a place, so new data does not move it.
   let cursor = null;
   let over = charts[0]; // the chart pointed at
+  let silent = false; // somebody points at the lane above, which has its own words
 
   /** Which point it is at: the one nearest in time. */
   function nearest() {
@@ -136,7 +137,7 @@ export function crosshair(element, charts, readout) {
   /** Brings crosshair, box and the words for screen readers up to date. */
   function point() {
     for (const c of charts) c.cursor.replaceChildren();
-    tip.hidden = cursor === null || !d || !d.points.length;
+    tip.hidden = cursor === null || silent || !d || !d.points.length;
     if (!d || !d.points.length) return;
     const i = nearest();
     const p = d.points[i];
@@ -148,11 +149,14 @@ export function crosshair(element, charts, readout) {
       plot.setAttribute("aria-valuenow", i);
       plot.setAttribute("aria-valuetext", `${time}: ${rows.map((r) => `${r[1]} ${r[2]}`.trim()).join("; ")}`);
     }
+    if (onTime && !silent) onTime(cursor === null ? null : middle(d, p));
     if (cursor === null) return;
 
     const at = x(middle(d, p));
     for (const c of charts) c.cursor.append(svg("line", { class: "cross", x1: at, x2: at, y1: TOP, y2: c.bottom }));
     for (const m of marks) m.chart.cursor.append(svg("circle", { class: m.look, cx: m.x ?? at, cy: m.y, r: m.r || 4 }));
+
+    if (silent) return;
 
     const line = ([key, value, words]) =>
       el("p", "row", el("span", `key ${key}`), el("span", "", el("strong", "", value), ` ${words}`));
@@ -169,6 +173,7 @@ export function crosshair(element, charts, readout) {
 
   function hide() {
     if (cursor === null) return;
+    silent = false;
     cursor = null;
     point();
   }
@@ -176,6 +181,7 @@ export function crosshair(element, charts, readout) {
   for (const c of charts) {
     const follow = (e) => {
       if (!d || !x) return;
+      silent = false;
       const inside = e.clientX - c.plot.getBoundingClientRect().left - LEFT;
       cursor = d.from + (inside / (c.plot.clientWidth - LEFT - RIGHT)) * (d.to - d.from);
       over = c;
@@ -193,6 +199,7 @@ export function crosshair(element, charts, readout) {
       const steps = { ArrowLeft: i - 1, ArrowRight: i + 1, PageUp: i - 60, PageDown: i + 60, Home: 0, End: last };
       if (!(e.key in steps)) return;
       e.preventDefault();
+      silent = false;
       cursor = middle(d, d.points[Math.max(0, Math.min(last, steps[e.key]))]);
       over = c;
       point();
@@ -203,6 +210,11 @@ export function crosshair(element, charts, readout) {
     show(data, place) {
       [d, x] = [data, place];
       point();
+    },
+    /** Marks a time, or none, without words. */
+    mark(ts) {
+      [cursor, silent] = [ts, ts !== null];
+      if (d && x) point();
     },
   };
 }
@@ -287,7 +299,7 @@ export function rangeButtons(ranges, choose) {
  * is nothing. A point has `ts` and, for each field, null or { min, avg, max }.
  * A span has { kind, from, to, text }.
  */
-export function historyPart({ page, label, specs, load, empty, ranges = RANGES, spanHead = "", extra = [], above = null }) {
+export function historyPart({ page, label, specs, load, empty, ranges = RANGES, spanHead = "", extra = [], above = null, onTime = null }) {
   const charts = specs.map((s) => chart(s.title, s.unit));
   const legends = charts.map((c) => {
     const legend = el("div", "legend");
@@ -315,13 +327,14 @@ export function historyPart({ page, label, specs, load, empty, ranges = RANGES, 
     }));
     if (!rows.length) rows.push(["shade unknown", "No data", ""]);
     return { rows, marks };
-  });
+  }, onTime);
 
   function draw() {
     const width = Math.floor(box.clientWidth);
     if (!d || !width) return;
     const x = scale(d, width);
     const times = timeTicks(d, (width - LEFT - RIGHT) / TIME_ROOM);
+    let explained = false; // the shades, once for all charts
     specs.forEach((spec, i) => {
       const c = charts[i];
       const all = spec.series.flatMap((s) => d.points.map((p) => p[s.field]).filter(Boolean));
@@ -335,7 +348,8 @@ export function historyPart({ page, label, specs, load, empty, ranges = RANGES, 
       for (const s of spec.series) trace(c, d, x, s.field, s.look);
       const items = spec.series.length > 1 ? spec.series.map((s) => [`line ${s.look}`, s.label]) : [];
       if (all.some((v) => v.max > v.min)) items.push([`band ${spec.series.length > 1 ? "" : spec.series[0].look}`, "Lowest to highest"]);
-      if (i === 0) {
+      if (!explained) {
+        explained = true;
         const kinds = new Map(d.spans.map((s) => [s.kind === "unknown" ? "unknown" : "dark", s.legend || s.text]));
         for (const [kind, text] of kinds) items.push([`shade ${kind}`, text]);
       }
@@ -389,7 +403,7 @@ export function historyPart({ page, label, specs, load, empty, ranges = RANGES, 
     last = arg;
     reload(arg);
   });
-  return { element, reload };
+  return { element, reload, mark: cross.mark };
 }
 
 /** The same numbers as a table, newest first. */
@@ -528,7 +542,7 @@ const percent = (part) => `${(part * 100).toFixed(3)}%`;
  * being { from, to, look, text }. Gaps are times without data. What neither
  * covers was "offline".
  */
-export function lanes(label) {
+export function lanes(label, onTime = () => {}) {
   const axis = el("div", "lane-axis");
   const rows = el("div", "lane-rows");
   rows.setAttribute("role", "list");
@@ -617,7 +631,17 @@ export function lanes(label) {
   }
 
   function hide() {
+    if (!tip.hidden) onTime(null);
     line.hidden = tip.hidden = true;
+  }
+  /** Marks a time that somebody points at elsewhere. */
+  function mark(ts) {
+    tip.hidden = true;
+    const first = [...kept.values()][0];
+    line.hidden = ts === null || !d || !first;
+    if (line.hidden) return;
+    const track = first.row.querySelector(".lane-track").getBoundingClientRect();
+    line.style.left = `${track.left - element.getBoundingClientRect().left + place(ts) * track.width}px`;
   }
   function point(e) {
     if (!d) return;
@@ -637,6 +661,7 @@ export function lanes(label) {
       el("p", "soft", time), el("strong", "name", target.item.title), ...said.map((text) => el("p", "", text)),
     );
     line.hidden = tip.hidden = false;
+    onTime(ts);
     const box = element.getBoundingClientRect();
     const x = track.left - box.left + part * track.width;
     line.style.left = `${x}px`;
@@ -650,7 +675,7 @@ export function lanes(label) {
   rows.addEventListener("pointerleave", (e) => e.pointerType !== "touch" && hide());
   document.addEventListener("pointerdown", (e) => element.contains(e.target) || hide());
   new ResizeObserver(draw).observe(axis);
-  return { element, show };
+  return { element, show, mark };
 }
 
 // ---------------------------------------------------------------------------

@@ -1,6 +1,6 @@
 // The router itself: its jacks as a picture, how it is doing, and how warm.
-import { arrange, chip, el, fmt, has, live, name, onState, put, svg } from "./core.js";
-import { askRouter, historyPart, NEEDS_SCRIPT, single } from "./chart.js";
+import { arrange, ask, chip, el, fmt, has, live, name, onState, put, svg, whileOn } from "./core.js";
+import { askRouter, historyPart, lanes, NEEDS_SCRIPT, rangeButtons, single } from "./chart.js";
 import { controlButton } from "./controls.js";
 
 const degrees = (v) => `${Math.round(v)} °C`;
@@ -13,8 +13,9 @@ function speedOf(link) {
   return [`${link} Mbps`, "slow"];
 }
 
-export function mountRouter(ports, now, heat) {
+export function mountRouter(ports, before, now, heat) {
   mountPorts(ports);
+  mountPortsBefore(before);
 
   const values = {};
   const list = el("dl", "tiles");
@@ -91,6 +92,60 @@ function mountPorts({ body }) {
       return unit.element;
     }));
   });
+}
+
+const DAYS = [{ hours: 24, label: "24 hours" }, { hours: 72, label: "3 days" }, { hours: 168, label: "7 days" }];
+/** Devices that take turns in one jack need colours of their own. */
+const TURNS = ["on-router", "on-other", "on-satellite"];
+
+/** One lane for each jack: which devices were on it, and when. */
+function mountPortsBefore({ tools, body }) {
+  const picture = lanes("Which devices were on each port");
+  const note = el("p", "soft", "Loading…");
+  let range = DAYS[0];
+  let asked = 0;
+  tools.append(rangeButtons(DAYS, (r) => {
+    range = r;
+    load();
+  }));
+  body.append(note, picture.element);
+  picture.element.hidden = true;
+
+  async function load() {
+    const [mine, hours] = [++asked, range.hours];
+    try {
+      const t = await ask(`/api/timeline?hours=${hours}`);
+      if (mine !== asked) return;
+      const jacks = new Map();
+      for (const d of t.devices) {
+        for (const j of d.jacks) {
+          const key = `${j.satellite || ""} ${j.port}`;
+          if (!jacks.has(key)) jacks.set(key, { ...j, key, devices: new Map() });
+          const { devices } = jacks.get(key);
+          if (!devices.has(d.mac)) devices.set(d.mac, { name: d.name || d.mac, spans: [] });
+          devices.get(d.mac).spans.push(j);
+        }
+      }
+      const unit = (mac) => (mac ? (t.satellites.find((s) => s.mac === mac) || { name: "A satellite" }).name : "Router");
+      const place = (mac) => (mac ? 1 + t.satellites.findIndex((s) => s.mac === mac) : 0);
+      const rows = [...jacks.values()].sort((a, b) => place(a.satellite) - place(b.satellite) || a.port - b.port);
+      picture.show(rows.length ? {
+        from: t.from, to: t.to, hours,
+        rows: rows.map((r, i) => {
+          const devices = [...r.devices.values()];
+          return {
+            key: r.key, title: `${unit(r.satellite)} ${r.port}: ${devices.map((d) => d.name).join(", ")}`, gaps: t.unwatched.devices, off: "Nothing on it",
+            apart: i > 0 && rows[i - 1].satellite !== r.satellite,
+            spans: devices.flatMap((d, n) => d.spans.map((s) => ({ ...s, text: d.name, look: TURNS[n % TURNS.length] }))),
+          };
+        }),
+      } : null);
+      put(note, rows.length ? "The number is that of the port. Point at a line to see who was on it, and when." : "Nothing is saved about the ports yet.");
+    } catch (e) {
+      if (mine === asked) put(note, `This could not be loaded. ${e.message}`);
+    }
+  }
+  whileOn("router", 60000, load);
 }
 
 function newUnit() {

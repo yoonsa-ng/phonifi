@@ -26,7 +26,8 @@ const COLUMNS = [
 ];
 
 /** What the owner chose. Kept for this visit only. */
-const choice = { sort: "name", down: false, text: "", place: "", link: "", onlyNew: false };
+const NO_CHOICE = { text: "", place: "", link: "", owner: "", kind: "", onlyNew: false };
+const choice = { sort: "name", down: false, ...NO_CHOICE };
 try {
   Object.assign(choice, JSON.parse(sessionStorage.getItem("devices") || "{}"));
 } catch {
@@ -55,11 +56,13 @@ function compare(a, b) {
 }
 
 function matches(c) {
-  const text = [c.name, c.ip, c.mac, kindLabel(c.kind), c.model, c.maker, c.hostname, c.announced_name]
+  const text = [c.name, c.owner, c.ip, c.mac, kindLabel(c.kind), c.model, c.maker, c.hostname, c.announced_name]
     .filter(Boolean).join("\n").toLowerCase();
   return choice.text.toLowerCase().split(/\s+/).every((word) => text.includes(word))
     && (!choice.place || (c.satellite || "router") === choice.place)
-    && (!choice.link || c.link === choice.link)
+    && (!choice.link || c.link === choice.link || c.band === choice.link)
+    && (!choice.owner || c.owner === choice.owner)
+    && (!choice.kind || c.kind === choice.kind)
     && (!choice.onlyNew || isNew(c));
 }
 
@@ -118,7 +121,7 @@ function fillRow(r, c) {
   r.isPrivate.hidden = !c.private_mac;
   r.explain.hidden = !(c.private_mac && isNew(c));
   const about = kindLabel(c.kind) || c.model || c.maker;
-  put(r.about, [c.name_source === "mac" && "No name known", about].filter(Boolean).join(" · "));
+  put(r.about, [c.name_source === "mac" && "No name known", about, c.owner].filter(Boolean).join(" · "));
   put(r.place, placeOf(c));
   put(r.link, linkText(c));
   const speeds = [c.tx_mbps, c.rx_mbps];
@@ -144,11 +147,13 @@ export function mountClients({ heading, tools, body }) {
   search.type = "search";
   search.placeholder = "Search";
   search.value = choice.text;
-  search.setAttribute("aria-label", "Search devices by name, address, type, model or maker");
+  search.setAttribute("aria-label", "Search devices by name, person, address, type, model or maker");
   search.addEventListener("input", () => choose({ text: search.value.trim() }));
   const place = select("Connected to", [], (value) => choose({ place: value }));
-  const link = select("Link", [["", "Any link"], ["wifi", "Wi-Fi"], ["wired", "Cable"]], (value) => choose({ link: value }));
+  const link = select("Link", [["", "Any link"], ["wired", "Cable"], ["wifi", "Wi-Fi"], ["5", "Wi-Fi 5 GHz"], ["2.4", "Wi-Fi 2.4 GHz"]], (value) => choose({ link: value }));
   link.value = choice.link;
+  const owner = select("Belongs to", [], (value) => choose({ owner: value }));
+  const kind = select("Type", [], (value) => choose({ kind: value }));
   const onlyNew = el("input");
   onlyNew.type = "checkbox";
   onlyNew.addEventListener("change", () => choose({ onlyNew: onlyNew.checked }));
@@ -162,7 +167,7 @@ export function mountClients({ heading, tools, body }) {
   // Cards have no column titles to press.
   const sort = select("Sort by", COLUMNS.map((x) => [x.key, `Sort: ${x.title}`]), sortBy);
   sort.classList.add("sort-cards");
-  tools.append(search, place, link, sort, onlyNewLabel, knowAll);
+  tools.append(search, place, link, owner, kind, sort, onlyNewLabel, knowAll);
 
   const titles = COLUMNS.map((x) => {
     const th = el("th", x.key, button(x.title, () => sortBy(x.key)));
@@ -179,7 +184,7 @@ export function mountClients({ heading, tools, body }) {
   const nothing = el("p", "soft");
   const clear = button("Show all devices", () => {
     search.value = link.value = "";
-    choose({ text: "", place: "", link: "", onlyNew: false });
+    choose(NO_CHOICE);
     search.focus();
   }, "quiet");
   body.append(table, el("div", "none", nothing, clear));
@@ -198,15 +203,18 @@ export function mountClients({ heading, tools, body }) {
 
   const rows = new Map(); // MAC address -> what newRow() gives
 
-  const showPlaces = (satellites) => {
-    const options = [["", "Everywhere"], ["router", "Router"], ...satellites.map((s) => [s.mac, s.name])];
-    if (choice.place && !options.some(([value]) => value === choice.place)) choice.place = "";
-    if (JSON.stringify(options) !== place.dataset.options) {
-      place.dataset.options = JSON.stringify(options);
-      place.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
+  /** Brings a list to pick from up to date. What is gone cannot stay chosen. */
+  const offer = (list, what, options) => {
+    if (choice[what] && !options.some(([value]) => value === choice[what])) choice[what] = "";
+    if (JSON.stringify(options) !== list.dataset.options) {
+      list.dataset.options = JSON.stringify(options);
+      list.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
     }
-    place.value = choice.place;
+    list.value = choice[what];
+    list.hidden = options.length < 2;
   };
+  const used = (clients, field, word) => [...new Set(clients.map((c) => c[field]).filter(Boolean))]
+    .map((value) => [value, word(value)]).sort((a, b) => compareText(a[1], b[1]));
 
   showTable = (now = false) => {
     if (!live.state) return;
@@ -216,7 +224,9 @@ export function mountClients({ heading, tools, body }) {
       if (!rows.has(c.mac)) rows.set(c.mac, newRow(c.mac));
       fillRow(rows.get(c.mac), c);
     }
-    showPlaces(satellites);
+    offer(place, "place", [["", "Everywhere"], ["router", "Router"], ...satellites.map((s) => [s.mac, s.name])]);
+    offer(owner, "owner", [["", "Anybody’s"], ...used(clients, "owner", (o) => `${o}’s`)]);
+    offer(kind, "kind", [["", "Any type"], ...used(clients, "kind", kindLabel)]);
     const news = clients.filter(isNew).length;
     if (!news) choice.onlyNew = false;
     onlyNew.checked = choice.onlyNew;

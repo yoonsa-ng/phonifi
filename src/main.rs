@@ -56,6 +56,7 @@ async fn main() -> anyhow::Result<()> {
     let now = chrono::Utc::now().timestamp();
     if args.demo {
         demo::seed_history(store.as_ref(), now)?;
+        demo::seed_labels(&store, now)?;
         speedtest::seed_demo(&store, now)?;
     }
     let mut engine = poll::Engine::new(&cfg, aliases, store.clone() as Arc<dyn History>, args.demo);

@@ -46,8 +46,10 @@ known data and must be shown greyed out, with `freshness.error`.
     "maker": "Example", "ip": "192.168.1.60", "satellite": "00:00:5e:00:53:10",
     "link": "wifi", "band": "5", "port": null, "here": {"since": 1768433400, "witnessed": true}, "tx_mbps": 866, "rx_mbps": 866, "signal_dbm": null,
     "signal_score": 56, "connected_s": 6600, "tx_bytes": null, "rx_bytes": null,
+    "to_mbps": null, "from_mbps": null, "owner": "Sam", "watched": false,
     "is_new": false, "private_mac": false, "first_seen": 1768000000
-  }]
+  }],
+  "missing": [{"mac": "00:00:5e:00:53:4c", "name": "NAS", "since": 1768439000}]
 }
 ```
 
@@ -59,6 +61,11 @@ known data and must be shown greyed out, with `freshness.error`.
   `Kind` in `src/model.rs`. `kind_source`: `owner` (picked on the page),
   `announced`, `name` or `maker`; the last two are guesses.
 - `automatic`: the name and kind without the owner's.
+- `owner`: whose it is, as typed on the page. Nobody guesses it. `watched`: it
+  is worth a warning when it is gone. `missing` lists the watched devices that
+  are not connected; it is empty while the data is stale.
+- `to_mbps` and `from_mbps`: what flows right now. Known on the router's own
+  Wi-Fi, and for a wired device that has one of the router's jacks to itself.
 - `model` and `announced_name` are what the device answered when it was asked.
   The router's own guesses at models and types are not used.
 - `port`: the jack a wired device is on, at its own unit. `tx_mbps` and
@@ -94,12 +101,12 @@ first. `hours` is 1 to 720. More than 1500 points are merged into equal steps
 narrow it to a time, `mac` to one device or satellite.
 
 ### `GET /api/devices?days=30`
-`{"devices": [{"mac", "name", "kind", "first_seen", "last_seen"}, ...]}`:
+`{"devices": [{"mac", "name", "kind", "owner", "watched", "first_seen", "last_seen"}, ...]}`:
 everybody who was here in that time, connected now or not.
 
 ### `GET /api/devices/<mac>/history?hours=24`
 ```json
-{"device": {"mac": "...", "name": "...", "kind": "phone", "first_seen": 1768000000, "last_seen": 1768440000},
+{"device": {"mac": "...", "name": "...", "kind": "phone", "owner": "Sam", "watched": false, "first_seen": 1768000000, "last_seen": 1768440000},
  "from": 1768353900, "to": 1768440300, "step_s": 300,
  "points": [{"ts": 1768440000, "online": 1.0, "satellite": null,
              "signal": {"min": -58, "avg": -55, "max": -52}, "tx_bytes": 8100000, "rx_bytes": 910000}]}
@@ -108,7 +115,32 @@ everybody who was here in that time, connected now or not.
 `hours` is 1 to 720. `online` is the part of the step it was there. Times
 without a point are those when nobody watched. `signal` is in dBm at the router
 and a score from 0 to 100 at a satellite. Traffic is known only on the router's
-own Wi-Fi. `404` for a device never seen.
+own Wi-Fi and, since 0.0.0.8, for a wired device that has one of the router's
+jacks to itself. `404` for a device never seen.
+
+### `GET /api/usage?hours=24`
+`{"hours", "devices": [{"mac", "name", "kind", "owner", "tx_bytes", "rx_bytes"}]}`,
+the busiest first. `tx_bytes` went to the device. `hours` is 1 to 720. What
+moved on a satellite is not in it.
+
+### `GET /api/moment?at=1768440000`
+How it was in the five minutes that `at` lies in:
+```json
+{"from": 1768440000, "to": 1768440300, "watched": true,
+ "router": {"reachable": true, "internet": null, "temperature_c": 64.0, "down_mbps": 19.4, "up_mbps": 2.1},
+ "internet": {"answers": true, "fault": null, "ms": 10.4},
+ "satellites": [{"mac": "...", "name": "Upstairs", "state": "up", "since": null,
+                 "backhaul": {"tx_mbps": 1921, "rssi_dbm": -50}}],
+ "clients": [{"mac": "...", "name": "...", "kind": "tv", "owner": null, "satellite": null,
+              "link": "wifi", "band": "5", "port": null, "signal_dbm": -49, "signal_score": null,
+              "to_mbps": 8.2, "from_mbps": 0.4}]}
+```
+
+The parts are made like those of `/api/state`, with less in them. `watched` is
+false if nobody noted the devices then. `internet` is null if it was not
+checked, `backhaul` if there was no link. `state` is the worst of these
+minutes, the rest are averages. `link`, `band` and `port` are null from before
+0.0.0.8. Names, kinds and owners are today's.
 
 ### `GET /api/router?hours=24`
 `{"from", "to", "step_s", "points": [{"ts", "down", "up", "temperature_c"}],
@@ -130,7 +162,8 @@ percent of the time, all as `min`, `avg` and `max`.
 ### `GET /api/timeline?hours=24`
 Who was where and what was out, as stretches of time: `internet` (`fault`; null
 if it is not checked), `router` (when it did not answer), `satellites` (each with `spans` of a
-`state`), `devices` (each with `spans` on a `satellite`, null for the router),
+`state`), `devices` (each with its `owner`, `spans` on a `satellite`, null for
+the router, and `jacks`: the times on a `port` of the router or a `satellite`),
 and `unwatched`: the times without data for the `internet`, the `router` and the
 `devices`. `hours` is 1 to 168; `to` moves the end into the past.
 
@@ -195,10 +228,11 @@ Body `{}`. Removes the "new" badge. `200 {"ok": true}`, or `404` for a device
 never seen. The badge disappears within a minute.
 
 ### `POST /api/devices/<mac>/label`
-Body `{"name": "Desk lamp", "kind": "light"}`, or only one of the two. `null`
-or an empty text brings back the automatic one. `200 {"ok": true}`; it shows at
-once and removes the "new" badge. `400` for an unknown kind, `404` for a device
-never seen. Names are cut at 64 characters.
+Body `{"name": "Desk lamp", "kind": "light", "owner": "Sam", "watched": true}`,
+or only some of them; what is left out stays. `null` or an empty text brings
+back the automatic name or kind, or takes the owner away. `200 {"ok": true}`;
+it shows at once and removes the "new" badge. `400` for an unknown kind, `404`
+for a device never seen. Names are cut at 64 characters.
 
 ### `POST /api/speedtest`
 Body `{}`. Starts a test now. `202 {"ok": true}`; the result appears in the

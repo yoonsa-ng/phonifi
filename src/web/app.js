@@ -3,6 +3,8 @@
 import { panel, start, startPages } from "./core.js";
 import { mountHeader } from "./header.js";
 import { mountTopology } from "./topology.js";
+import { mountActive, mountAdvice } from "./active.js";
+import { mountPeople } from "./people.js";
 import { mountBackhaul } from "./backhaul.js";
 import { mountAbsent, mountClients } from "./clients.js";
 import { mountDevice } from "./device.js";
@@ -24,6 +26,9 @@ function mount(what, ...args) {
 
 mount(mountHeader, document.getElementById("top"));
 mount(mountTopology, panel("topology", "Network", { wide: true }));
+const active = panel("active", "Most active devices");
+mount(mountActive, active);
+mount(mountAdvice, panel("advice", "Worth a look"), active.section);
 mount(mountBackhaul, panel("backhaul", "Satellite link", { wide: true }));
 const outages = panel("outages", "Outages");
 const events = panel("events", "What happened");
@@ -31,6 +36,7 @@ mount(mountExtras, panel("extras", "Beside the network", { wide: true }));
 mount(mountActions, panel("actions", "Actions", { wide: true }));
 
 mount(mountClients, panel("clients", "Devices", { wide: true, page: "devices" }));
+mount(mountPeople, panel("people", "People", { wide: true, page: "devices" }));
 mount(mountAbsent, panel("absent", "Not connected now", { wide: true, page: "devices" }));
 mount(mountDevice,
   panel("device", "Device", { page: "device" }),
@@ -49,6 +55,7 @@ mount(mountWifi,
   panel("wifi-past", "How busy it was", { wide: true, page: "wifi" }));
 mount(mountRouter,
   panel("router-ports", "Ports", { wide: true, page: "router" }),
+  panel("router-before", "What was on each port", { wide: true, page: "router" }),
   panel("router-now", "Router", { wide: true, page: "router" }),
   panel("router-heat", "Temperature", { wide: true, page: "router" }));
 mount(mountTimeline, panel("timeline", "Timeline", { wide: true, page: "timeline" }));

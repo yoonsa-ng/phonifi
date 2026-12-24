@@ -92,6 +92,7 @@ fn network(satellites: Vec<SatelliteView>) -> Snapshot {
         internet: None,
         satellites,
         clients: vec![],
+        missing: vec![],
     }
 }
 

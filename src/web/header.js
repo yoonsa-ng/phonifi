@@ -112,6 +112,15 @@ function judge(state, stale, silent) {
     return say("warning", `${partly.length} satellites work only partly`, ...list(partly), " work only partly.");
   }
 
+  const { missing } = state;
+  if (missing.length === 1) {
+    const [{ name: who, since }] = missing;
+    return say("warning", `${who} is not connected`, name(who), ` has not been connected since ${fmt.dateTime(since)}.`);
+  }
+  if (missing.length) {
+    return say("warning", `${missing.length} watched devices are not connected`, ...list(missing), " are not connected.");
+  }
+
   const unseen = state.satellites.filter((s) => s.state === "unknown");
   if (unseen.length) return say("unknown", null, "Nothing is known yet about ", ...list(unseen), ".");
   return !checked && state.router.internet === null

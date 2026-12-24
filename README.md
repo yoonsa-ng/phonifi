@@ -13,6 +13,10 @@ nicely, over SSH, and draws the picture.
 
 ![The dashboard with a fictional network](docs/images/dashboard.png)
 
+![The time machine, pulled back to an outage in the night](docs/images/time-machine.png)
+
+![One device: its way to the internet, and its day](docs/images/device.png)
+
 ![A day of the internet, with an outage in the night](docs/images/internet.png)
 
 > **Status:** early. It runs at one home, on firmware V4.3.3.200. Everything
@@ -31,6 +35,12 @@ the memo.
 
 - **Live topology** — Internet → router → satellites → every client,
   with friendly names instead of MAC addresses
+- **Time machine** — pull a handle over the last day or week, and the map
+  shows who was where, on which port and how well at that minute; every
+  outage and arrival is a mark on the rail
+- **What flows where** — one press, and the lines of the map get as wide as
+  the traffic in them; light up one person's devices, one band or the cables,
+  and the rest steps back
 - **Backhaul panel** — negotiated rate, RSSI and SNR for every satellite
   link, with 24-hour history, so a degrading link is a chart, not a
   surprise
@@ -38,12 +48,19 @@ the memo.
   and red, and a verdict: the router, the cable to the modem, or your provider
 - **Timeline** — the internet, the router, the satellites and every device over
   one line of time, so you see what went out together
-- **A page for every device** — where it was and when, its signal and traffic
-  over time, and what happened with it
+- **A page for every device** — its way to the internet with every link on it,
+  then its signal, its traffic, its satellite's link and the internet over one
+  line of time, so the guilty one gives itself away
+- **People** — say whose a device is, and see who has what connected
+- **Watched devices** — pick those that must not vanish, such as a camera or
+  the storage, and every page says so when one does
+- **Most active devices** and **Worth a look** — who moves the data, and what
+  could be better: a cable that links too slowly, a weak signal, a crowded
+  channel
 - **Wi-Fi crowding** — how busy each channel is, how much of that is the
   router itself, and how many other networks it hears
-- **Ports** — every jack with its speed, its traffic and who is plugged in; a
-  tired cable that links at 100 Mbit/s stands out
+- **Ports** — every jack with its speed, its traffic and who is plugged in, now
+  and in the last days; a tired cable that links at 100 Mbit/s stands out
 - **Outage log** — every satellite drop timestamped; when the other room
   goes dark, there's a record of exactly when and for how long
 - **Client table** — per-client link rate, signal and radio, with
@@ -104,8 +121,13 @@ restarts, is in [orbi-sxr80-ssh](https://github.com/yoonsa-ng/orbi-sxr80-ssh).
 - **A satellite tells less about its devices.** The router gives a signal in
   dBm for its own Wi-Fi devices; for those on a satellite there is only a
   score from 0 to 100, and link rates up to 15 minutes old.
-- **A device's traffic is known only on the router's own Wi-Fi.** Nobody counts
-  it for those on a satellite or a cable.
+- **A device's traffic is known on the router's own Wi-Fi**, and on a cable if
+  the device has a port of the router to itself. Nobody counts it for those on a
+  satellite.
+- **The time machine knows places to five minutes.** Which port and which band
+  it was is saved since version 0.0.0.8.
+- **A warning is on the page only.** Phoniquiti sends nothing to your phone,
+  because that would need a service on the internet.
 - **For a cable, "connected since" is what Phoniquiti saw.** The router does
   not report it. A device that was there before Phoniquiti started says "at
   least since".

@@ -1,13 +1,15 @@
 // One device: everything known about it now, and what it did before. The page
 // also works for a device that is not connected.
 import {
-  arrange, ask, button, el, facts, fmt, has, live, name, onPage, onState, placeOf, post, put, refresh, signal, toast,
-  toggle, whileOn,
+  arrange, ask, button, el, facts, FAULTS, fmt, has, live, name, onPage, onState, placeOf, post, put, refresh, signal,
+  STATES, toast, toggle, whileOn,
 } from "./core.js";
 import { historyPart, lanes, minus, single } from "./chart.js";
 import { controlButton } from "./controls.js";
 import { allKinds, kindLabel } from "./kinds.js";
 import { eventParts } from "./outages.js";
+import { newPath } from "./path.js";
+import { peopleNow } from "./people.js";
 
 export const SIGNAL_WORDS = ["Very weak", "Weak", "Fair", "Good", "Very good"];
 export const PRIVATE = "Phones change this address on purpose, so a phone you know can look new again.";
@@ -116,6 +118,7 @@ function cableText(c) {
 
 const FACTS = [
   ["Type", kindText],
+  ["Belongs to", (c) => c.owner || ""],
   ["Model", (c) => c.model || ""],
   ["Maker", (c) => c.maker || ""],
   ["Connected to", (c) => (c.link ? placeOf(c) + (has(c.port) ? `, port ${c.port}` : "") : "")],
@@ -124,6 +127,7 @@ const FACTS = [
   ["Link speed", cableText],
   ["Link speed to it", (c) => (wired(c) ? "" : fmt.mbps(c.tx_mbps))],
   ["Link speed from it", (c) => (wired(c) ? "" : fmt.mbps(c.rx_mbps))],
+  ["Right now", (c) => (has(c.to_mbps) && has(c.from_mbps) ? `${mbps(c.to_mbps)} to it, ${mbps(c.from_mbps)} from it` : "")],
   ["Connected since", sinceText],
   ["Data to it since then", (c) => fmt.bytes(c.tx_bytes)],
   ["Data from it since then", (c) => fmt.bytes(c.rx_bytes)],
@@ -184,6 +188,16 @@ function labelForm(c, done) {
     field.focus();
   }, "quiet"));
 
+  const owner = el("input");
+  owner.type = "text";
+  owner.maxLength = 64;
+  owner.autocomplete = "off";
+  owner.value = c.owner || "";
+  owner.placeholder = "Nobody in particular";
+  const people = el("datalist", "", ...peopleNow().map((p) => new Option(p)));
+  people.id = "people-now";
+  owner.setAttribute("list", people.id);
+
   const save = el("button", "primary", "Save");
   const form = el(
     "form",
@@ -191,6 +205,8 @@ function labelForm(c, done) {
     el("label", "", "Name", field),
     offers.length ? el("div", "offers", ...offers) : null,
     el("label", "", "Type", type),
+    el("label", "", "Belongs to", owner),
+    people,
     el("p", "soft", "An empty name brings back the automatic one."),
     el("div", "buttons", button("Cancel", done, "quiet"), save),
   );
@@ -203,6 +219,7 @@ function labelForm(c, done) {
       await post(`/api/devices/${c.mac}/label`, {
         name: typed && typed !== found ? typed : null,
         kind: type.value || null,
+        owner: owner.value.trim() || null,
       });
     } catch (e) {
       save.disabled = false;
@@ -249,7 +266,7 @@ function mountAbout({ heading, tools, body }) {
     form = null;
     update();
   };
-  const edit = button("Change name or type", () => {
+  const edit = button("Change name, type or person", () => {
     const made = labelForm(shown.c, () => {
       closeForm();
       edit.focus();
@@ -259,8 +276,23 @@ function mountAbout({ heading, tools, body }) {
     made.field.focus();
     made.field.select();
   }, "quiet");
-  const buttons = el("div", "buttons", edit, know);
-  const view = el("div", "device", note, list, missing, isPrivate, buttons);
+  const watch = button("Warn me when it is gone", async () => {
+    const [{ c }, watched] = [shown, !shown.c.watched];
+    watch.disabled = true;
+    try {
+      await post(`/api/devices/${c.mac}/label`, { watched });
+      c.watched = watched;
+      await refresh();
+      if (watched) toast(`If ${c.name || c.mac} drops off, it says so at the top of every page.`, "good");
+    } catch (e) {
+      toast(`That was not saved. ${e.message}`, "critical");
+    }
+    watch.disabled = false;
+    update();
+  }, "quiet watch");
+  const path = newPath();
+  const buttons = el("div", "buttons", edit, watch, know);
+  const view = el("div", "device", path.element, note, list, missing, isPrivate, buttons);
   body.append(view);
 
   let control = null;
@@ -273,6 +305,8 @@ function mountAbout({ heading, tools, body }) {
     view.hidden = !c;
     put(heading, c ? c.name || c.mac : shown.trouble || shown.mac);
     if (!c) return;
+    path.show(present && !live.stale ? present : null);
+    watch.setAttribute("aria-pressed", Boolean(c.watched));
     put(note, outdated(c, present));
     note.hidden = !note.textContent;
     list.classList.toggle("old", Boolean(c.link) && !note.hidden);
@@ -324,12 +358,41 @@ export function placeLook(satellite, satellites) {
   return { look: i > 0 ? "on-other" : "on-satellite", text: `On ${i < 0 ? "a satellite" : satellites[i].name}` };
 }
 
+/** Brings another history to the steps of this one: a map from `ts` to { min, avg, max }. */
+function inStepsOf(points, step, others, value) {
+  const [steps, first] = [new Map(), points.length ? points[0].ts : 0];
+  for (const o of others) {
+    const v = value(o);
+    if (!v) continue;
+    const ts = first + Math.floor((o.ts - first) / step) * step;
+    const s = steps.get(ts) || { min: v.min, max: v.max, sum: 0, n: 0 };
+    steps.set(ts, { min: Math.min(s.min, v.min), max: Math.max(s.max, v.max), sum: s.sum + v.avg, n: s.n + 1 });
+  }
+  return new Map([...steps].map(([ts, s]) => [ts, { min: s.min, avg: s.sum / s.n, max: s.max }]));
+}
+
+/** The times when a satellite was out while the device was on it. */
+function outagesOf(satellite, step, on) {
+  const spans = [];
+  for (const p of satellite.points) {
+    if (!["hung", "down"].includes(p.state) || !on(p.ts)) continue;
+    const last = spans[spans.length - 1];
+    if (last && p.ts <= last.to + step) last.to = p.ts + step;
+    else {
+      const text = `${satellite.name}: ${STATES[p.state].label.toLowerCase()}`;
+      spans.push({ kind: "dark", from: p.ts, to: p.ts + step, text, legend: "Internet or satellite out" });
+    }
+  }
+  return spans;
+}
+
 const dbm = (v) => `${minus(Math.round(v))} dBm`;
 const score = (v) => `${Math.round(v)} of 100`;
 export const mbps = (v) => `${fmt.rate(v)} Mbps`;
 
 function mountPast({ body }) {
-  const lane = lanes("When it was connected");
+  // Lane and charts share one clock: who points at one sees the time in all.
+  const lane = lanes("When it was connected", (ts) => part.mark(ts));
   lane.element.classList.add("bare");
   const note = el("p", "soft");
   let of = null;
@@ -338,6 +401,7 @@ function mountPast({ body }) {
     label: "The history of this device",
     empty: "Nothing is saved about this device for this time.",
     above: lane.element,
+    onTime: (ts) => lane.mark(ts),
     extra: [{ field: "here", label: "Connected", words: (v) => `${Math.round(v * 100)}%` }],
     specs: [
       {
@@ -357,6 +421,16 @@ function mountPast({ body }) {
           { field: "up", look: "two", label: "From it", words: mbps },
         ],
         range: (_, high) => [0, Math.max(1, high)], words: String,
+      },
+      {
+        title: "Link of its satellite", unit: "to the router, in Mbps", height: 170, optional: true,
+        series: [{ field: "link", look: "three", label: "Link of its satellite", words: fmt.mbps }],
+        range: (_, high) => [0, high], words: fmt.number,
+      },
+      {
+        title: "The internet", unit: "answers in ms", height: 170, optional: true,
+        series: [{ field: "net", look: "two", label: "The internet’s answer", words: (v) => `${Math.round(v)} ms` }],
+        range: (_, high) => [0, Math.max(20, high)], words: fmt.number,
       },
     ],
     async load(hours, mac) {
@@ -378,6 +452,29 @@ function mountPast({ body }) {
       }
       const satellites = live.state ? live.state.satellites : [];
       const rate = (n) => (has(n) ? single((n * 8) / step / 1e6) : null);
+
+      // What else could have been the reason. Without it, the rest still shows.
+      const visited = satellites.filter((s) => points.some((p) => p.satellite === s.mac));
+      const quietly = (path) => ask(path).catch(() => null);
+      const [internet, ...links] = await Promise.all([
+        quietly(`/api/internet?hours=${hours}`),
+        ...visited.map((s) => quietly(`/api/history/backhaul?satellite=${s.mac}&hours=${hours}`)),
+      ]);
+      const net = inStepsOf(points, step, internet ? internet.points : [], (p) => p.ms);
+      const linkOf = new Map(visited.map((s, i) =>
+        [s.mac, inStepsOf(points, step, links[i] ? links[i].points : [], (p) => p.tx_mbps)]));
+      const was = new Map(points.map((p) => [p.ts, p]));
+      const onIt = (mac) => (ts) => {
+        const p = was.get(points[0].ts + Math.floor((ts - points[0].ts) / step) * step);
+        return Boolean(p) && p.satellite === mac;
+      };
+      const outs = [
+        ...(internet ? internet.outages : []).map((o) => ({
+          kind: "dark", from: Math.max(from, o.started_at), to: o.ended_at ?? to,
+          text: `No internet: ${FAULTS[o.fault].label.toLowerCase()}`, legend: "Internet or satellite out",
+        })),
+        ...visited.flatMap((s, i) => (links[i] ? outagesOf({ ...links[i], name: s.name }, links[i].step_s, onIt(s.mac)) : [])),
+      ].filter((s) => s.to > from && s.from < to);
       const all = points.map((p) => ({
         ts: p.ts,
         here: single(p.online),
@@ -385,21 +482,28 @@ function mountPast({ body }) {
         score: p.satellite ? p.signal : null,
         down: rate(p.tx_bytes),
         up: rate(p.rx_bytes),
+        link: (p.online && linkOf.has(p.satellite) && linkOf.get(p.satellite).get(p.ts)) || null,
+        net: net.get(p.ts) || null,
       }));
       const traffic = all.some((p) => p.down || p.up);
       const wifi = all.some((p) => p.dbm || p.score);
       put(note, traffic || !points.length ? "" : wifi
         ? "Traffic is known only while a device is on the router's own Wi-Fi. Satellites do not report it."
-        : "For a cable there is neither a signal nor traffic of its own to show.");
+        : "The traffic of a cable is known only for a device that has a port of the router to itself.");
       const gaps = [];
       let at = from;
       for (const p of points) {
         if (p.ts > at) gaps.push({ from: at, to: p.ts });
         at = p.ts + step;
       }
-      const row = { key: mac, title: device.name || mac, gaps, spans: spansOf(points, step, satellites) };
+      const spans = spansOf(points, step, satellites);
+      const latest = spans[spans.length - 1];
+      // The newest minutes are not saved yet, but who is here is here until now.
+      const here = live.state && live.state.clients.some((c) => c.mac === mac);
+      if (latest && here && latest.to >= to - 3 * step) latest.to = to;
+      const row = { key: mac, title: device.name || mac, gaps, spans };
       lane.show(points.length ? { from, to, hours, rows: [row] } : null);
-      return points.length ? { from, to, step, points: all } : null;
+      return points.length ? { from, to, step, points: all, spans: outs } : null;
     },
   });
   part.element.append(note);

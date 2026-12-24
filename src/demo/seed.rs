@@ -239,6 +239,15 @@ fn device_slot(mac: Mac, unit: Unit, ts: Ts, evening: f64) -> DeviceSlot {
         ts,
         mac,
         satellite: (!on_router).then(|| unit.mac()),
+        link: Some(if matches!(via, Via::Wired(..)) { Link::Wired } else { Link::Wifi }),
+        band: match via {
+            Via::Wired(..) => None,
+            Via::Wifi(phy, _) => Some(if phy.band == "5G" { Band::G5 } else { Band::G24 }),
+        },
+        port: match via {
+            Via::Wired(port, _) => Some(port),
+            Via::Wifi(..) => None,
+        },
         signal,
         tx_bytes: bytes(1.0),
         rx_bytes: bytes(0.15),

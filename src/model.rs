@@ -332,6 +332,16 @@ pub struct Snapshot {
     pub internet: Option<InternetView>,
     pub satellites: Vec<SatelliteView>,
     pub clients: Vec<ClientView>,
+    /// Devices the owner keeps an eye on that are not connected now.
+    pub missing: Vec<Missing>,
+}
+
+/// A watched device that is gone.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Missing {
+    pub mac: Mac,
+    pub name: String,
+    pub since: Ts,
 }
 
 /// Filled in again on every request, so a stuck poller cannot look live.
@@ -536,6 +546,20 @@ pub enum KindSource {
 pub struct Label {
     pub name: Option<String>,
     pub kind: Option<Kind>,
+    /// Whose it is, in the owner's words.
+    pub owner: Option<String>,
+    /// Its absence is worth a warning.
+    pub watched: bool,
+}
+
+/// What to change about a label. The outer `None` leaves a part as it is, the
+/// inner one takes it off.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LabelChange {
+    pub name: Option<Option<String>>,
+    pub kind: Option<Option<Kind>>,
+    pub owner: Option<Option<String>>,
+    pub watched: Option<bool>,
 }
 
 /// What Phoniquiti says about a device by itself: what comes back when the
@@ -556,6 +580,10 @@ pub struct ClientView {
     pub kind: Option<Kind>,
     pub kind_source: Option<KindSource>,
     pub automatic: Automatic,
+    /// Whose it is, and whether its absence is worth a warning: the owner's
+    /// words, never a guess.
+    pub owner: Option<String>,
+    pub watched: bool,
     /// What the device calls itself towards the router.
     pub hostname: Option<String>,
     /// What it calls itself when asked, often set in the maker's app.
@@ -586,6 +614,11 @@ pub struct ClientView {
     /// Only for Wi-Fi devices on the router, since they connected.
     pub tx_bytes: Option<u64>,
     pub rx_bytes: Option<u64>,
+    /// What goes to the device and comes from it now, since the poll before.
+    /// Counted by the router's Wi-Fi, or by its jack if this device is alone
+    /// on it. Satellites do not say.
+    pub to_mbps: Option<f32>,
+    pub from_mbps: Option<f32>,
     /// Not seen before and not acknowledged yet.
     pub is_new: bool,
     /// Uses a made-up address, so "new" may just be an old phone.
@@ -603,6 +636,8 @@ impl ClientView {
             kind: None,
             kind_source: None,
             automatic: Automatic { name, name_source, kind: None, kind_source: None },
+            owner: None,
+            watched: false,
             hostname: None,
             announced_name: None,
             model: None,
@@ -620,6 +655,8 @@ impl ClientView {
             connected_s: None,
             tx_bytes: None,
             rx_bytes: None,
+            to_mbps: None,
+            from_mbps: None,
             is_new: false,
             private_mac: mac.is_private(),
             first_seen: None,
@@ -760,10 +797,15 @@ pub struct DeviceSlot {
     pub mac: Mac,
     /// Where it was last in this time. `None`: on the router.
     pub satellite: Option<Mac>,
+    /// How, at that last place. `None`: saved before 0.0.0.8.
+    pub link: Option<Link>,
+    pub band: Option<Band>,
+    pub port: Option<u8>,
     /// dBm on the router, a score from 0 to 100 on a satellite, none on a
     /// cable. Only readings from that last place count.
     pub signal: Option<MinAvgMax>,
-    /// Counted by the router's own Wi-Fi only. To the device, and from it.
+    /// To the device, and from it. As `ClientView::to_mbps`: only on the
+    /// router itself.
     pub tx_bytes: Option<u64>,
     pub rx_bytes: Option<u64>,
 }
@@ -784,6 +826,8 @@ pub struct KnownDevice {
     /// The owner's name for it, or the last one Phoniquiti had.
     pub name: Option<String>,
     pub kind: Option<Kind>,
+    pub owner: Option<String>,
+    pub watched: bool,
     pub first_seen: Ts,
     /// To within ten minutes.
     pub last_seen: Ts,

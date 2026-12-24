@@ -39,6 +39,32 @@ fn traffic_by_the_routers_own_clock() {
     assert_eq!(traffic(&mut w, 4000.0, 9_000_000, 9000), (None, None));
 }
 
+/// By the counter of its jack, unless somebody else is on it too.
+#[test]
+fn traffic_of_a_wired_device() {
+    let mut w = World::new();
+    w.poll.devices = vec![device(DESK, "DESK-PC", Link::Wired, ROUTER)];
+    w.poll.jacks = vec![(DESK, 3)];
+    let step = |w: &mut World, i: u64| {
+        w.poll.system.clock_s = Some(1000.0 + i as f64 * 10.0);
+        w.poll.ports = vec![port(3, Some(1000), i * 1_250_000, i * 12_500_000)];
+        let s = w.step();
+        let c = s.clients.iter().find(|c| c.mac == DESK).unwrap();
+        (c.to_mbps, c.from_mbps, c.tx_bytes)
+    };
+    assert_eq!(step(&mut w, 0), (None, None, None));
+    assert_eq!(step(&mut w, 1), (Some(10.0), Some(1.0), None));
+    // A switch, and a second device behind it.
+    w.poll.devices.push(device(unit(0x43), "TV", Link::Wired, ROUTER));
+    w.poll.jacks.push((unit(0x43), 3));
+    assert_eq!(step(&mut w, 2), (None, None, None));
+    w.until(T0 + 600);
+    let slots = w.memory().slots.clone();
+    let desk = slots.iter().find(|s| s.mac == DESK).unwrap();
+    assert_eq!((desk.link, desk.port), (Some(Link::Wired), Some(3)));
+    assert_eq!((desk.tx_bytes, desk.rx_bytes), (Some(12_500_000), Some(1_250_000)));
+}
+
 #[test]
 fn a_cable_is_as_fast_as_its_jack() {
     let mut w = World::new();
@@ -113,10 +139,11 @@ fn five_minutes_of_a_device() {
             rx_bytes: Some(bytes / 10),
             ..station("ath0", phone(0x31))
         });
-        w.step();
+        let c = w.step().clients[0].clone();
+        c.to_mbps.zip(c.from_mbps)
     };
-    phone_at(&mut w, -50, 1000, 70_000);
-    phone_at(&mut w, -60, 1010, 90_000);
+    assert_eq!(phone_at(&mut w, -50, 1000, 70_000), None);
+    assert_eq!(phone_at(&mut w, -60, 1010, 90_000), Some((0.016, 0.0016)));
     // It reconnected: the counters begin again.
     phone_at(&mut w, -70, 3, 5000);
     w.poll.stations.truncate(1);

@@ -1,6 +1,8 @@
 //! What the pages for a device, the Wi-Fi and the timeline draw.
 
-use super::{blend, history, mac, now, number, readable, step_for, Answer, AppState, Params, Refusal, NOT_A_MAC};
+use super::{
+    badness, blend, history, mac, now, number, readable, step_for, Answer, AppState, Params, Refusal, NOT_A_MAC,
+};
 use crate::model::*;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
@@ -20,6 +22,36 @@ pub fn routes() -> Router<AppState> {
         .route("/api/devices/{mac}/history", get(device))
         .route("/api/router", get(router))
         .route("/api/timeline", get(timeline))
+        .route("/api/moment", get(moment))
+        .route("/api/usage", get(usage))
+}
+
+/// Who moved the most data. Without those whose traffic nobody counts.
+async fn usage(State(s): State<AppState>, params: Params) -> Answer {
+    let hours = number(&readable(params)?, "hours", 24, 1..=720)?;
+    let (used, known) = history(&s, move |store| Ok((store.usage(now() - hours * 3600)?, store.devices(0)?))).await?;
+    let mut known: HashMap<Mac, KnownDevice> = known.into_iter().map(|d| (d.mac, d)).collect();
+    let live = super::snapshot(&s);
+    let devices: Vec<_> = used
+        .into_iter()
+        .map(|(mac, to, from)| {
+            let (name, kind, owner) = called(&mac, &live, &mut known);
+            json!({"mac": mac, "name": name, "kind": kind, "owner": owner, "tx_bytes": to, "rx_bytes": from})
+        })
+        .collect();
+    Ok(Json(json!({"hours": hours, "devices": devices})))
+}
+
+/// Name, kind and owner of a device: as it is called now or, if it is away,
+/// as it was called last.
+fn called(mac: &Mac, live: &Snapshot, known: &mut HashMap<Mac, KnownDevice>) -> (String, Option<Kind>, Option<String>) {
+    if let Some(c) = live.clients.iter().find(|c| c.mac == *mac) {
+        return (c.name.clone(), c.kind, c.owner.clone());
+    }
+    match known.remove(mac) {
+        Some(d) => (d.name.unwrap_or_else(|| mac.to_string()), d.kind, d.owner),
+        None => (mac.to_string(), None, None),
+    }
 }
 
 async fn devices(State(s): State<AppState>, params: Params) -> Answer {
@@ -181,6 +213,11 @@ struct At {
     satellite: Option<Mac>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize)]
+struct InJack {
+    satellite: Option<Mac>,
+    port: u8,
+}
+#[derive(Debug, Clone, PartialEq, Serialize)]
 struct Broken {
     fault: Fault,
 }
@@ -195,6 +232,12 @@ fn spans<T: PartialEq>(rows: impl Iterator<Item = (Ts, T)>, length: i64) -> Vec<
         }
     }
     out
+}
+
+/// Nothing lasts longer than until `end`.
+fn until<T>(mut spans: Vec<Span<T>>, end: Ts) -> Vec<Span<T>> {
+    spans.iter_mut().for_each(|x| x.to = x.to.min(end));
+    spans
 }
 
 /// The slots these times are in, in order.
@@ -264,6 +307,9 @@ async fn timeline(State(s): State<AppState>, params: Params) -> Answer {
             ts: current,
             mac: c.mac,
             satellite: c.satellite,
+            link: Some(c.link),
+            band: c.band,
+            port: c.port,
             signal: None,
             tx_bytes: None,
             rx_bytes: None,
@@ -281,27 +327,26 @@ async fn timeline(State(s): State<AppState>, params: Params) -> Answer {
         "devices": gaps(&devices_at, from, end),
     });
 
-    let mut names: HashMap<Mac, (Option<String>, Option<Kind>)> =
-        known.into_iter().map(|d| (d.mac, (d.name, d.kind))).collect();
-    names.extend(live.clients.iter().map(|c| (c.mac, (Some(c.name.clone()), c.kind))));
-    let mut lanes: BTreeMap<Mac, Vec<(Ts, At)>> = BTreeMap::new();
+    let mut known: HashMap<Mac, KnownDevice> = known.into_iter().map(|d| (d.mac, d)).collect();
+    let mut lanes: BTreeMap<Mac, Vec<&DeviceSlot>> = BTreeMap::new();
     for x in &slots {
-        lanes.entry(x.mac).or_default().push((x.ts, At { satellite: x.satellite }));
+        lanes.entry(x.mac).or_default().push(x);
     }
     let mut devices: Vec<_> = lanes
         .into_iter()
         .map(|(mac, rows)| {
-            let (name, kind) = names.remove(&mac).unwrap_or_default();
-            let mut spans = spans(rows.into_iter(), SLOT_S);
-            spans.iter_mut().for_each(|x| x.to = x.to.min(end));
-            (name.unwrap_or_else(|| mac.to_string()), mac, kind, spans)
+            let (name, kind, owner) = called(&mac, &live, &mut known);
+            let places = rows.iter().map(|x| (x.ts, At { satellite: x.satellite }));
+            let jacks = rows.iter().filter(|x| x.link == Some(Link::Wired));
+            let jacks = jacks.filter_map(|x| Some((x.ts, InJack { satellite: x.satellite, port: x.port? })));
+            let (places, jacks) = (until(spans(places, SLOT_S), end), until(spans(jacks, SLOT_S), end));
+            let device =
+                json!({"mac": mac, "name": name, "kind": kind, "owner": owner, "spans": places, "jacks": jacks});
+            (name.to_lowercase(), mac, device)
         })
         .collect();
-    devices.sort_by_key(|(name, mac, ..)| (name.to_lowercase(), *mac));
-    let devices: Vec<_> = devices
-        .into_iter()
-        .map(|(name, mac, kind, spans)| json!({"mac": mac, "name": name, "kind": kind, "spans": spans}))
-        .collect();
+    devices.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+    let devices: Vec<_> = devices.into_iter().map(|d| d.2).collect();
 
     let satellites: Vec<_> = satellites
         .into_iter()
@@ -332,6 +377,100 @@ async fn timeline(State(s): State<AppState>, params: Params) -> Answer {
     })))
 }
 
+// ---------------------------------------------------------------------------
+// One moment
+// ---------------------------------------------------------------------------
+
+/// The network as it was in the five minutes around `at`, in the words of
+/// `/api/state`, but only with what is saved.
+async fn moment(State(s): State<AppState>, params: Params) -> Answer {
+    let now = now();
+    let at = number(&readable(params)?, "at", now, 0..=now)?;
+    let from = at.div_euclid(SLOT_S) * SLOT_S;
+    let to = from + SLOT_S;
+    let live = super::snapshot(&s);
+    let macs: Vec<Mac> = live.satellites.iter().map(|x| x.mac).collect();
+    let checks = s.internet.is_on();
+    let (slots, minutes, router, checked, outages, known) = history(&s, move |store| {
+        let minutes = macs.iter().map(|m| store.minutes(m, from, to)).collect::<anyhow::Result<Vec<_>>>()?;
+        Ok((
+            store.device_slots(None, from, to)?,
+            minutes,
+            store.router_minutes(from, to)?,
+            if checks { store.internet_minutes(from, to)? } else { vec![] },
+            if checks { store.internet_outages(from)? } else { vec![] },
+            store.devices(0)?,
+        ))
+    })
+    .await?;
+
+    let mut known: HashMap<Mac, KnownDevice> = known.into_iter().map(|d| (d.mac, d)).collect();
+    let mut clients: Vec<_> = slots
+        .iter()
+        .map(|x| {
+            // An older version did not save how. A signal means Wi-Fi, and
+            // hardly any device changes from one to the other.
+            let same = live.clients.iter().find(|c| c.mac == x.mac);
+            let guess = if x.signal.is_some() { Link::Wifi } else { same.map_or(Link::Wired, |c| c.link) };
+            let signal = x.signal.map(|v| v.avg.round() as i32);
+            let mbps = |bytes: Option<u64>| bytes.map(|b| round((b as f64 * 8.0 / 1e6 / SLOT_S as f64) as f32));
+            let (name, kind, owner) = called(&x.mac, &live, &mut known);
+            let device = json!({
+                "mac": x.mac, "name": name, "kind": kind, "owner": owner,
+                "satellite": x.satellite, "link": x.link.unwrap_or(guess), "band": x.band, "port": x.port,
+                "signal_dbm": signal.filter(|_| x.satellite.is_none()),
+                "signal_score": signal.filter(|_| x.satellite.is_some()),
+                "to_mbps": mbps(x.tx_bytes), "from_mbps": mbps(x.rx_bytes),
+            });
+            (name.to_lowercase(), x.mac, device)
+        })
+        .collect();
+    clients.sort_by(|a, b| (&a.0, a.1).cmp(&(&b.0, b.1)));
+    let clients: Vec<_> = clients.into_iter().map(|c| c.2).collect();
+
+    let satellites: Vec<_> = live
+        .satellites
+        .iter()
+        .zip(&minutes)
+        .map(|(x, minutes)| {
+            let average = |pick: fn(&BackhaulMinute) -> Option<MinAvgMax>| {
+                blend(minutes.iter().map(|m| (pick(m), 1))).map(|v| v.avg.round())
+            };
+            let speed = average(|m| m.tx_mbps);
+            let link = speed.map(|mbps| json!({"tx_mbps": mbps, "rssi_dbm": average(|m| m.rssi_dbm)}));
+            // The worst it was in these minutes.
+            let state = minutes.iter().map(|m| m.state).max_by_key(|s| badness(*s)).unwrap_or(SatState::Unknown);
+            json!({"mac": x.mac, "name": x.name, "state": state, "since": null, "backhaul": link})
+        })
+        .collect();
+    let average =
+        |pick: fn(&RouterMinute) -> Option<MinAvgMax>| blend(router.iter().map(|m| (pick(m), 1))).map(|v| round(v.avg));
+    let heat: Vec<f32> = router.iter().filter_map(|m| m.temperature_c).collect();
+    let heat = (!heat.is_empty()).then(|| round(heat.iter().sum::<f32>() / heat.len() as f32));
+    // The longest one, if there were several.
+    let lasted = |o: &InternetOutage| o.ended_at.unwrap_or(to).min(to) - o.started_at.max(from);
+    let out = outages.iter().filter(|o| lasted(o) > 0).max_by_key(|o| lasted(o));
+    let internet = match out {
+        Some(o) => json!({"answers": false, "fault": o.fault, "ms": null}),
+        None if checked.is_empty() => json!(null),
+        None => {
+            let ms = blend(checked.iter().map(|m| (m.ms, 1))).map(|v| round(v.avg));
+            json!({"answers": true, "fault": null, "ms": ms})
+        }
+    };
+    Ok(Json(json!({
+        "from": from, "to": to,
+        "watched": !slots.is_empty() || minutes.iter().any(|m| !m.is_empty()),
+        "router": {
+            "reachable": !slots.is_empty(), "internet": null, "temperature_c": heat,
+            "down_mbps": average(|m| m.down), "up_mbps": average(|m| m.up),
+        },
+        "internet": internet,
+        "satellites": satellites,
+        "clients": clients,
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -345,6 +484,9 @@ mod tests {
             ts: n * SLOT_S,
             mac: mac(0x21),
             satellite,
+            link: Some(Link::Wifi),
+            band: None,
+            port: None,
             signal: Some(MinAvgMax { min: signal - 1.0, avg: signal, max: signal + 1.0 }),
             tx_bytes: bytes,
             rx_bytes: bytes,

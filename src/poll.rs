@@ -167,6 +167,7 @@ impl Engine {
             internet: None,
             satellites: vec![],
             clients: vec![],
+            missing: vec![],
         }
     }
 
@@ -191,10 +192,10 @@ impl Engine {
         let mut router = self.router(now, poll);
         self.rates.add(now, &poll.stations, poll.complete);
         self.check_satellites(now, poll, canary_ok);
-        let clients = self.clients(now, poll);
+        let mut clients = self.clients(now, poll);
         router.radios = radios::views(poll, &clients);
         self.router_minutes.add(now, Some(&router), self.history.as_ref());
-        self.slots.add(now, &clients, self.history.as_ref());
+        self.slots.add(now, &mut clients, &router.ports, self.history.as_ref());
         let snapshot = Snapshot {
             freshness: Freshness {
                 last_good_poll: Some(now),

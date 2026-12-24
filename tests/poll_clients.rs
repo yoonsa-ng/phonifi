@@ -523,7 +523,13 @@ fn the_owner_has_the_last_word() {
     w.poll.devices = vec![device(phone(0x31), "WORK-LAPTOP", Link::Wifi, ROUTER)];
     w.step();
     let label = |name: Option<&str>, kind| {
-        assert!(store.set_label(&phone(0x31), Some(name.map(Into::into)), Some(kind), T0).unwrap());
+        assert!(store
+            .set_label(
+                &phone(0x31),
+                LabelChange { name: Some(name.map(Into::into)), kind: Some(kind), ..Default::default() },
+                T0
+            )
+            .unwrap());
     };
     let mut look = || {
         let s = w.step();

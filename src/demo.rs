@@ -10,8 +10,9 @@ use crate::control::{Commander, NotDone, Order, Sending};
 use crate::discover::{Clue, Heard};
 use crate::history::History;
 use crate::internet::MadeUp;
-use crate::model::{SatState, Ts};
+use crate::model::{LabelChange, SatState, Ts};
 use crate::source::{RawPoll, Source, SourceError};
+use crate::store::Store;
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, PoisonError};
 pub use story::Scene;
@@ -142,6 +143,19 @@ pub fn announcements() -> Heard {
 }
 
 /// Fill an empty store with the days before `now`.
+/// What the owner of the fictional network said about their devices.
+pub fn seed_labels(store: &Store, now: Ts) -> anyhow::Result<()> {
+    for (last, owner) in net::OWNERS {
+        let device = net::DEVICES.iter().find(|d| d.mac.0[5] == last).expect("in the table");
+        store.set_label(&device.mac, LabelChange { owner: Some(Some(owner.into())), ..Default::default() }, now)?;
+    }
+    for last in net::WATCHED {
+        let device = net::DEVICES.iter().find(|d| d.mac.0[5] == last).expect("in the table");
+        store.set_label(&device.mac, LabelChange { watched: Some(true), ..Default::default() }, now)?;
+    }
+    Ok(())
+}
+
 pub fn seed_history(history: &dyn History, now: Ts) -> anyhow::Result<()> {
     // Evenings should be evenings where the demo is looked at.
     let here = chrono::DateTime::from_timestamp(now, 0).unwrap_or_default().with_timezone(&chrono::Local);

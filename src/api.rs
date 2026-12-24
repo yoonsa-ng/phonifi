@@ -26,7 +26,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, MethodRouter};
 use axum::{Json, Router};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
@@ -109,6 +109,11 @@ fn web_page() -> Router<AppState> {
         "/header.js", JS, "header.js";
         "/topology.css", CSS, "topology.css";
         "/topology.js", JS, "topology.js";
+        "/rail.css", CSS, "rail.css";
+        "/rail.js", JS, "rail.js";
+        "/path.js", JS, "path.js";
+        "/people.js", JS, "people.js";
+        "/active.js", JS, "active.js";
         "/backhaul.css", CSS, "backhaul.css";
         "/backhaul.js", JS, "backhaul.js";
         "/clients.css", CSS, "clients.css";
@@ -258,8 +263,16 @@ pub(crate) fn now() -> Ts {
     chrono::Utc::now().timestamp()
 }
 
-async fn current_state(State(s): State<AppState>) -> Json<Snapshot> {
-    Json(snapshot(&s))
+async fn current_state(State(s): State<AppState>) -> Result<Json<Snapshot>, Refusal> {
+    let mut picture = snapshot(&s);
+    let connected: HashSet<Mac> = picture.clients.iter().map(|c| c.mac).collect();
+    let gone = s.store.labels().iter().any(|(mac, l)| l.watched && !connected.contains(mac));
+    // While the router is silent, nobody knows who is missing.
+    if gone && !picture.freshness.stale {
+        picture.missing = history(&s, move |store| store.missing(now())).await?;
+        picture.missing.retain(|m| !connected.contains(&m.mac));
+    }
+    Ok(Json(picture))
 }
 
 /// The current picture, with its age worked out for this moment.
@@ -326,20 +339,21 @@ async fn acknowledge(State(s): State<AppState>, path: Result<Path<String>, PathR
     Ok(Json(json!({"ok": true})))
 }
 
-/// The owner's name and type for a device. What is not mentioned stays as it
-/// is; `null` or an empty text brings back what Phoniquiti says by itself.
+/// What the owner says about a device. What is not mentioned stays as it is;
+/// `null` or an empty text brings back what Phoniquiti says by itself.
 async fn label(State(s): State<AppState>, path: Result<Path<String>, PathRejection>, body: Body) -> Answer {
     let mac = mac(&path.map_err(|_| Refusal::bad(NOT_A_MAC))?)?;
     let body = to_bytes(body, MAX_BODY).await.unwrap_or_default();
     let Ok(Value::Object(mut body)) = serde_json::from_slice(&body) else {
-        return Err(Refusal::bad("The body must be a JSON object with a name, a kind or both."));
+        return Err(Refusal::bad("The body must be a JSON object that says what to change."));
     };
-    let name = match body.remove("name") {
-        None => None,
-        Some(Value::Null) => Some(None),
-        Some(Value::String(name)) => Some(text::name(&name)),
-        Some(_) => return Err(Refusal::bad("The name must be text.")),
+    let mut words = |key: &str| match body.remove(key) {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(Value::String(text)) => Ok(Some(text::name(&text))),
+        Some(_) => Err(Refusal::bad(format!("The {key} must be text."))),
     };
+    let (name, owner) = (words("name")?, words("owner")?);
     let kind = match body.remove("kind") {
         None => None,
         Some(Value::Null) => Some(None),
@@ -348,10 +362,16 @@ async fn label(State(s): State<AppState>, path: Result<Path<String>, PathRejecti
             serde_json::from_value(kind).map_err(|_| Refusal::bad("Phoniquiti does not know this type of device."))?,
         )),
     };
-    if !body.is_empty() || (name.is_none() && kind.is_none()) {
-        return Err(Refusal::bad("Only a name and a kind can be set, and at least one of them."));
+    let watched = match body.remove("watched") {
+        None => None,
+        Some(Value::Bool(watched)) => Some(watched),
+        Some(_) => return Err(Refusal::bad("The word watched needs true or false.")),
+    };
+    let change = LabelChange { name, kind, owner, watched };
+    if !body.is_empty() || change == LabelChange::default() {
+        return Err(Refusal::bad("Only a name, a kind, an owner and watched can be set, and at least one of them."));
     }
-    if !history(&s, move |store| store.set_label(&mac, name, kind, now())).await? {
+    if !history(&s, move |store| store.set_label(&mac, change, now())).await? {
         return Err(Refusal::new(StatusCode::NOT_FOUND, "Phoniquiti has never seen this device."));
     }
     Ok(Json(json!({"ok": true})))

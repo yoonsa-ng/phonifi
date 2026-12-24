@@ -4,11 +4,13 @@
 // a screen reader gets units with their devices. The lines are one SVG behind
 // that list, drawn from where the boxes ended up.
 import {
-  CHECKS, FAULTS, STATES, button, chip, el, facts, fmt, has, live, name, onState, openDialog, placeOf, signal, svg,
+  CHECKS, FAULTS, STATES, arrange, button, chip, el, facts, fmt, has, live, name, onState, openDialog, placeOf, signal,
+  svg,
 } from "./core.js";
 import { openDevice } from "./device.js";
 import { controlButton } from "./controls.js";
 import { kindDrawing, kindLabel } from "./kinds.js";
+import { mountRail } from "./rail.js";
 
 // ---------------------------------------------------------------------------
 // Drawings
@@ -90,8 +92,37 @@ function internetOf(state, answers) {
   const { internet: checked, router } = state;
   if (!checked) return INTERNET[answers ? router.internet : null];
   const text = checked.answers ? "Phoniquiti's check is answered" : FAULTS[checked.fault].text;
-  return { ...INTERNET[checked.answers], text };
+  const ms = has(checked.ms) ? `, ${Math.round(checked.ms)} ms` : "";
+  return { ...INTERNET[checked.answers], text, label: INTERNET[checked.answers].label + ms };
 }
+
+/** "2.5 Gbps", "100 Mbps" */
+const jackSpeed = (mbps) => (mbps >= 1000 ? `${mbps / 1000} Gbps` : `${mbps} Mbps`);
+
+/** ↓ is towards the device, or into the home. */
+const flowWords = (down, up) => `↓ ${fmt.rate(down)}  ↑ ${fmt.rate(up)} Mbps`;
+const flowing = (c) => (has(c.to_mbps) && has(c.from_mbps) ? c.to_mbps + c.from_mbps : 0);
+
+/** How a device is connected, in a few words: "Port 3 · 1 Gbps", "5 GHz · -49 dBm". */
+function linkDetail(c) {
+  if (c.link === "wired") {
+    const speed = c.tx_mbps ?? c.rx_mbps;
+    return [has(c.port) ? `Port ${c.port}` : "Cable", has(speed) && jackSpeed(speed)].filter(Boolean).join(" · ");
+  }
+  const heard = signal(c);
+  return [c.band ? `${c.band} GHz` : "Wi-Fi", heard && heard.text.replace("-", "−")].filter(Boolean).join(" · ");
+}
+
+/** What the lines show besides who is where. */
+const lines = { traffic: false };
+try {
+  lines.traffic = localStorage.getItem("traffic") === "on";
+} catch {
+  // Private windows may refuse. Then it starts without.
+}
+/** Above this, a flow gets a thick line: background chatter does not. */
+const FLOW_FROM = 0.05;
+const flowWidth = (mbps) => (2.5 + 1.7 * Math.log10(1 + mbps * 10)).toFixed(1);
 
 /** One missed answer is no news. The satellites' states wait for `stale` too. */
 const routerAnswers = (state, stale) => state.router.reachable || !stale;
@@ -121,20 +152,30 @@ function makeTile(mac) {
   const icon = drawing(20, kindDrawing(), "net-kind");
   const level = bars();
   const cable = plug();
+  const detail = el("span", "net-detail soft numbers");
   const press = button("", () => openDevice(mac), "net-device");
-  press.append(icon, el("span", "net-who", label, fresh), words, level, cable);
-  const tile = { row: el("li", "net-cell", press), wifi: true, isNew: false, update };
+  press.append(icon, el("span", "net-who", el("span", "net-label", label, fresh), detail), words, level, cable);
+  const tile = { row: el("li", "net-cell", press), wifi: true, isNew: false, lit: true, load: 0, update, light };
+
+  /** `lit`: it is what the owner looks for, or they look for nothing. */
+  function light(lit) {
+    tile.lit = lit;
+    tile.row.classList.toggle("net-dim", !lit);
+  }
 
   function update(c) {
     tile.wifi = c.link === "wifi";
-    tile.isNew = c.is_new;
+    tile.isNew = Boolean(c.is_new);
+    tile.load = flowing(c);
+    const known = lines.traffic && has(c.to_mbps) && has(c.from_mbps);
+    setText(detail, !known ? linkDetail(c) : tile.load < FLOW_FROM ? "Idle" : flowWords(c.to_mbps, c.from_mbps));
     const strength = tile.wifi ? signal(c) : null;
     setText(label, c.name);
     const kind = kindLabel(c.kind);
     const said = c.name.toLowerCase().includes(kind.toLowerCase());
     setAttribute(press, "title", said ? c.name : `${c.name} (${kind})`);
     fresh.hidden = !c.is_new;
-    press.classList.toggle("net-is-new", c.is_new);
+    press.classList.toggle("net-is-new", tile.isNew);
     setAttribute(icon.firstChild, "d", kindDrawing(c.kind));
     level.toggleAttribute("hidden", !strength);
     if (strength) setAttribute(level, "class", `net-bars net-level-${strength.level}`);
@@ -172,15 +213,95 @@ const LANE_FIRST = 5;
 const LANE_STEP = 10;
 /** From the last lane to the boxes: a bend and a state mark. */
 const LANE_REST = 22;
-const BEND = 8;
+const BEND = 10;
+/** How far a line to a device bends. */
+const TURN = 7;
 /** Where the trunk runs, from the left of a device's cell. */
 const TRUNK = 6;
 
-export function mountTopology({ body }) {
+/** What a device is found by: its kind of link, and whose it is. */
+const linkKey = (c) => (c.link === "wired" ? "cable" : c.band || "wifi");
+const LINK_WORDS = { cable: "Cable", 5: "5 GHz", 2.4: "2.4 GHz", wifi: "Wi-Fi" };
+
+/** The buttons that light up some devices and dim the rest. */
+function mountSpotlight(changed) {
+  const chosen = { link: new Set(), owner: new Set() };
+  const buttons = new Map();
+  const row = el("div", "net-picks");
+  const count = el("span", "soft hint");
+  count.setAttribute("role", "status");
+  const clear = button("Clear", () => {
+    chosen.link.clear();
+    chosen.owner.clear();
+    changed();
+  }, "quiet net-pick");
+  const element = el("div", "net-spot", el("span", "soft", "Light up"), row, count, clear);
+  element.setAttribute("role", "group");
+  element.setAttribute("aria-label", "Light up some devices");
+
+  const pick = (what, value, text) => {
+    const key = `${what} ${value}`;
+    if (!buttons.has(key)) {
+      buttons.set(key, button(name(text), () => {
+        if (!chosen[what].delete(value)) chosen[what].add(value);
+        changed();
+      }, `quiet net-pick net-pick-${what}`));
+    }
+    const b = buttons.get(key);
+    b.setAttribute("aria-pressed", chosen[what].has(value));
+    return b;
+  };
+  const on = () => chosen.link.size + chosen.owner.size > 0;
+  const matches = (c) => (!chosen.link.size || chosen.link.has(linkKey(c)))
+    && (!chosen.owner.size || chosen.owner.has(c.owner));
+  return {
+    element, on, matches,
+    show(clients) {
+      const links = Object.keys(LINK_WORDS).filter((k) => chosen.link.has(k) || clients.some((c) => linkKey(c) === k));
+      links.sort((a, b) => ["cable", "5", "2.4", "wifi"].indexOf(a) - ["cable", "5", "2.4", "wifi"].indexOf(b));
+      const owners = [...new Set([...chosen.owner, ...clients.map((c) => c.owner).filter(Boolean)])];
+      owners.sort((a, b) => a.localeCompare(b));
+      arrange(row, [
+        ...links.map((k) => pick("link", k, LINK_WORDS[k])),
+        ...owners.map((o) => pick("owner", o, o)),
+      ]);
+      setText(count, on() ? `${clients.filter(matches).length} of ${clients.length}` : "");
+      clear.hidden = !on();
+    },
+  };
+}
+
+export function mountTopology({ tools, body }) {
   const tiles = new Map(); // a device's address -> its tile
   const units = new Map(); // a satellite's address, or "" for the router -> unit
   let shown = []; // the units from top to bottom, the router first
   let open = null; // the window about a unit
+  let past = null; // the moment shown, or null for the present
+
+  const spot = mountSpotlight(() => redraw());
+  const traffic = button("Traffic", () => {
+    lines.traffic = !lines.traffic;
+    try {
+      localStorage.setItem("traffic", lines.traffic ? "on" : "off");
+    } catch {
+      // As above.
+    }
+    redraw();
+  }, "quiet");
+  traffic.title = "Shows what flows right now, as the width of the lines";
+  tools.append(traffic);
+  const rail = mountRail({
+    show(moment) {
+      past = moment && { ...moment, freshness: { now: moment.to, last_good_poll: moment.to } };
+      redraw();
+    },
+    fail(text) {
+      setText(nothing, `This moment could not be loaded. ${text}`);
+      nothing.hidden = false;
+    },
+  });
+  const nothing = el("p", "net-nothing soft");
+  nothing.hidden = true;
 
   const wires = svg("svg", { class: "net-wires", "aria-hidden": "true" });
   const list = el("ul", "net-units");
@@ -191,11 +312,12 @@ export function mountTopology({ body }) {
   const legend = el("ul", "net-legend", linkSample,
     el("li", "", sample("net-cable"), "Cable"),
     el("li", "", sample("net-wifi"), "Wi-Fi"),
-    el("li", "", bars("net-bars net-level-3"), "Wi-Fi signal"));
+    el("li", "", bars("net-bars net-level-3"), "Wi-Fi signal"),
+    el("li", "", sample("net-load"), "Traffic, wider is more"));
   legend.setAttribute("role", "list");
   legend.setAttribute("aria-label", "What the lines mean");
   net.hidden = legend.hidden = true;
-  body.append(net, legend);
+  body.append(rail.element, spot.element, nothing, net, legend);
 
   // --- One unit --------------------------------------------------------------
 
@@ -206,15 +328,16 @@ export function mountTopology({ body }) {
     const states = el("span", "net-states", count);
     const box = button("", () => openUnit(mac), "net-box");
     box.setAttribute("aria-haspopup", "dialog");
+    const vitals = el("span", "net-vitals soft numbers");
     box.append(drawing(28, isRouter ? UNITS.router : UNITS.satellite, "net-unit-icon"),
-      el("span", "net-unit-words", label, states));
+      el("span", "net-unit-words", label, states, vitals));
 
     // What comes before the box: the Internet, or the words on the link.
     const first = el("span", "net-first numbers");
     const second = el("span", "net-second soft");
     const upstream = isRouter
       ? el("div", "net-upstream net-internet", drawing(28, UNITS.internet, "net-unit-icon"),
-        el("div", "net-internet-words", el("span", "", "Internet"), unseen(": "), first))
+        el("div", "net-internet-words", el("span", "", "Internet"), unseen(": "), first, second))
       : el("div", "net-upstream net-link-words", unseen("Link to the router: "), first, " ", second);
 
     const none = el("p", "net-none soft");
@@ -226,7 +349,9 @@ export function mountTopology({ body }) {
     }, "net-more");
     const moreRow = el("li", "net-cell", more);
 
-    const lines = {
+    const paths = {
+      load: svg("g", { class: "net-loads" }),
+      dim: svg("path", { class: "net-trunk net-dimmed" }),
       trunk: svg("path", { class: "net-trunk" }),
       cable: svg("path", { class: "net-cable" }),
       wifi: svg("path", { class: "net-wifi" }),
@@ -235,16 +360,18 @@ export function mountTopology({ body }) {
       inside: svg("path", { class: "net-inside" }),
     };
     const unit = {
-      mac, box, label, count, states, upstream, first, second, none, devices, more, moreRow, lines,
-      wiring: svg("g", {}, ...Object.values(lines)),
+      mac, box, label, count, states, vitals, upstream, first, second, none, devices, more, moreRow, lines: paths,
+      wiring: svg("g", {}, ...Object.values(paths)), load: 0,
       row: el("li", "net-unit", upstream, box, none, devices),
       order: [], unfolded: false, state: null, linkState: null, badge: null,
     };
     return unit;
   }
 
-  function updateUnit(unit, { title, state, linkState, first, second = "", clients }) {
+  function updateUnit(unit, { title, state, linkState, first, second = "", vitals, load = 0, clients }) {
     setText(unit.label, title);
+    setText(unit.vitals, vitals);
+    unit.load = load;
     setAttribute(unit.box, "title", title);
     if (unit.state !== state) {
       unit.state = state;
@@ -269,6 +396,7 @@ export function mountTopology({ body }) {
     for (const c of clients) {
       if (!tiles.has(c.mac)) tiles.set(c.mac, makeTile(c.mac));
       tiles.get(c.mac).update(c);
+      tiles.get(c.mac).light(!spot.on() || spot.matches(c));
     }
     place(unit.devices, [...unit.order.map((mac) => tiles.get(mac).row), unit.moreRow]);
   }
@@ -291,6 +419,21 @@ export function mountTopology({ body }) {
   }
 
   // --- All of it -------------------------------------------------------------
+
+  /** The present, or the moment that the rail points at. */
+  function redraw() {
+    if (!live.state) return;
+    traffic.setAttribute("aria-pressed", lines.traffic);
+    net.classList.toggle("net-past", Boolean(past));
+    const empty = past && !past.watched;
+    setText(nothing, empty ? "Nobody was watching then, so there is nothing to show." : "");
+    nothing.hidden = !empty;
+    const [state, stale] = past ? [past, false] : [live.state, live.stale];
+    spot.show(state.clients);
+    render(state, stale);
+    net.hidden = legend.hidden = spot.element.hidden = Boolean(empty);
+    if (!empty) fit();
+  }
 
   function render(state, stale) {
     const satellites = [...state.satellites];
@@ -324,14 +467,22 @@ export function mountTopology({ body }) {
     const router = units.get("");
     const answers = routerAnswers(state, stale);
     const internet = internetOf(state, answers);
+    const { cpu_pct: cpu, mem_pct: memory, temperature_c: heat, down_mbps: down, up_mbps: up } = state.router;
+    const flows = has(down) && has(up) && answers;
     updateUnit(router, {
       title: "Router", state: answers ? "up" : "unknown", clients: on.get(""),
-      linkState: internet.state, first: internet.label,
+      linkState: internet.state, first: internet.label, second: flows ? flowWords(down, up) : "",
+      load: flows ? down + up : 0,
+      vitals: [has(cpu) && `CPU ${Math.round(cpu)}%`, has(memory) && `RAM ${Math.round(memory)}%`,
+        has(heat) && `${Math.round(heat)} °C`].filter(Boolean).join(" · "),
     });
     for (const s of satellites) {
       const [first, second] = linkWords(s, state.freshness.now);
       const clients = on.get(s.mac);
-      updateUnit(units.get(s.mac), { title: s.name, state: s.state, linkState: s.state, first, second, clients });
+      const [link, ms] = [s.backhaul, s.ping_ms];
+      const vitals = [link && has(link.rssi_dbm) && `Link ${fmt.number(link.rssi_dbm).replace("-", "−")} dBm`,
+        has(ms) && s.state === "up" && `${ms.toFixed(1)} ms`].filter(Boolean).join(" · ");
+      updateUnit(units.get(s.mac), { title: s.name, state: s.state, linkState: s.state, first, second, vitals, clients });
     }
     for (const [mac, unit] of units) {
       if (wanted.includes(mac)) continue;
@@ -346,9 +497,8 @@ export function mountTopology({ body }) {
     const gutter = lanes ? LANE_FIRST + (lanes - 1) * LANE_STEP + LANE_REST : 0;
     net.style.setProperty("--net-gutter", `${gutter}px`);
     linkSample.hidden = lanes === 0;
-    net.classList.toggle("net-still", stale);
-    net.hidden = legend.hidden = false;
-    fit();
+    net.classList.toggle("net-still", stale || Boolean(past));
+    legend.lastChild.hidden = !lines.traffic;
     if (open) fillWindow(state, stale);
   }
 
@@ -365,11 +515,18 @@ export function mountTopology({ body }) {
     const columns = getComputedStyle(unit.devices).gridTemplateColumns.split(" ").length;
     const cells = columns * (columns > 2 ? 5 : 4);
     const tooMany = all.length > cells;
-    const room = tooMany && !unit.unfolded ? cells - 1 : all.length;
-    all.forEach((tile, i) => (tile.row.hidden = i >= room));
-    const folded = all.slice(room);
+    let room = tooMany && !unit.unfolded ? cells - 1 : all.length;
+    // What the owner looks for is never folded away.
+    if (spot.on()) room = Math.max(0, room - all.filter((tile) => tile.lit).length);
+    const folded = [];
+    for (const tile of all) {
+      const shows = (spot.on() && tile.lit) || room-- > 0;
+      tile.row.hidden = !shows;
+      if (!shows) folded.push(tile);
+    }
     const news = folded.filter((tile) => tile.isNew).length;
     unit.moreRow.hidden = !tooMany;
+    unit.moreRow.classList.toggle("net-dim", spot.on());
     setText(unit.more, unit.unfolded ? "Show fewer" : `${folded.length} more${news ? `, ${news} new` : ""}`);
     setAttribute(unit.more, "aria-expanded", String(unit.unfolded));
   }
@@ -415,40 +572,80 @@ export function mountTopology({ body }) {
   function drawLink(unit, d, x, y) {
     setAttribute(unit.lines.link, "d", d);
     setAttribute(unit.lines.inside, "d", d);
+    unit.linkPath = d;
     if (!unit.badge) return;
     const corner = { x: x - 8, y: y - 8, width: 16, height: 16 };
     for (const [key, value] of Object.entries(corner)) setAttribute(unit.badge, key, String(value));
   }
 
-  /** A trunk for each column of devices, and from it a line to every device. */
+  /**
+   * A trunk for each column of devices, and from it a line that bends to every
+   * device. Beside the trunk of those lit up there is a dim one for the rest,
+   * and below both lie broad ones for the traffic.
+   */
   function drawDevices(unit, at, wide) {
-    const d = { trunk: "", cable: "", wifi: "" };
+    const d = { dim: "", trunk: "", cable: "", wifi: "" };
+    const loads = [];
+    const load = (mbps, path) => {
+      if (lines.traffic && mbps >= FLOW_FROM) loads.push([flowWidth(mbps), path]);
+    };
+    load(unit.load, unit.linkPath);
     const box = at(unit.box);
     const start = wide ? box.top + 14 : box.bottom;
-    const ends = new Map(); // where each trunk is, and how far down it goes
-    const connect = (row, kind) => {
+    const columns = new Map(); // where each trunk is -> the devices on it, from top to bottom
+    const add = (row, tile) => {
       if (row.hidden) return;
       const cell = at(row);
       const x = cell.left + TRUNK;
-      ends.set(x, cell.middle);
-      d[kind] += `M${x} ${cell.middle}H${at(row.firstChild).left}`;
-      if (kind === "cable") d[kind] += "m-4 -2h4v4h-4z"; // a plug at the end
+      if (!columns.has(x)) columns.set(x, []);
+      columns.get(x).push({ tile, y: cell.middle, end: at(row.firstChild).left });
     };
     if (unit.order.length) {
-      for (const tile of unit.order.map((mac) => tiles.get(mac))) connect(tile.row, tile.wifi ? "wifi" : "cable");
-      connect(unit.moreRow, "trunk");
-      if (wide) d.trunk += `M${box.right} ${start}H${Math.max(...ends.keys())}`;
-      for (const [x, y] of ends) d.trunk += `M${x} ${start}V${y}`;
+      for (const tile of unit.order.map((mac) => tiles.get(mac))) add(tile.row, tile);
+      add(unit.moreRow, null);
+    }
+    const xs = [...columns.keys()].sort((a, b) => a - b);
+    /** From the box to the top of the trunk at `x` and down to `y`. */
+    const down = (x, y) => (wide
+      ? `M${box.right} ${start}H${x - TURN}Q${x} ${start} ${x} ${start + TURN}V${y - TURN}`
+      : `M${x} ${start}V${y - TURN}`);
+    for (const x of xs) {
+      const rows = columns.get(x);
+      const lit = rows.filter((r) => (r.tile ? r.tile.lit : !spot.on()));
+      if (lit.length) d.trunk += down(x, lit[lit.length - 1].y);
+      if (lit.length < rows.length) d.dim += down(x, rows[rows.length - 1].y);
+      let through = 0;
+      for (const { tile, y, end } of rows.slice().reverse()) {
+        const bend = `M${x} ${y - TURN}Q${x} ${y} ${x + TURN} ${y}H${end}`;
+        const kind = !lit.some((r) => r.y === y) ? "dim" : !tile ? "trunk" : tile.wifi ? "wifi" : "cable";
+        d[kind] += bend;
+        if (tile && tile.lit && tile.load >= FLOW_FROM) {
+          through += tile.load;
+          load(tile.load, bend);
+        }
+      }
+      const last = rows.filter((r) => r.tile && r.tile.lit && r.tile.load >= FLOW_FROM).pop();
+      if (last) load(through, down(x, last.y));
     }
     for (const kind in d) setAttribute(unit.lines[kind], "d", d[kind]);
+    const group = unit.lines.load;
+    while (group.children.length > loads.length) group.lastChild.remove();
+    loads.forEach(([width, path], i) => {
+      if (!group.children[i]) group.append(svg("path", {}));
+      setAttribute(group.children[i], "d", path);
+      setAttribute(group.children[i], "stroke-width", width);
+    });
   }
 
   // --- A window about one unit -----------------------------------------------
 
   function openUnit(mac) {
-    const satellite = live.state.satellites.find((s) => s.mac === mac);
+    const picture = past || live.state;
+    const satellite = picture.satellites.find((s) => s.mac === mac);
     let action = null;
-    if (!mac) action = controlButton("reboot_router", null);
+    // Nothing can be done to the past.
+    if (past) action = null;
+    else if (!mac) action = controlButton("reboot_router", null);
     else if (satellite) action = controlButton("reboot_satellite", satellite);
     const note = el("p", "net-note soft");
     const table = facts([]);
@@ -459,7 +656,7 @@ export function mountTopology({ body }) {
       // By the time a window says it is closed, the next one may be open.
       onClose: () => open === opened && (open = null),
     });
-    fillWindow(live.state, live.stale);
+    fillWindow(picture, !past && live.stale);
   }
 
   function fillWindow(state, stale) {
@@ -469,18 +666,19 @@ export function mountTopology({ body }) {
     const notes = [];
     if (stale && has(polled)) notes.push(`Last known, from ${moment(polled, state.freshness.now)}.`);
     if (stale && !has(polled)) notes.push("No data from the router yet.");
+    if (past) notes.push(`This is how it was at ${moment(past.from, live.state.freshness.now)}.`);
     if (open.mac && !found) notes.push("The router does not list this satellite.");
     setText(open.note, notes.join(" "));
     open.note.hidden = notes.length === 0;
 
     const count = fmt.number(state.clients.filter((c) => (c.satellite || "") === open.mac).length);
-    const pairs = open.mac
+    const pairs = past ? pastFacts(open.mac, open.satellite, state) : open.mac
       ? satelliteFacts(open.satellite, state, stale)
       : routerFacts(state.router, routerAnswers(state, stale), internetOf(state, routerAnswers(state, stale)));
     open.table = refreshFacts(open.table, facts([...pairs, ["Devices", count]]));
   }
 
-  onState(render);
+  onState(() => past || redraw());
   let waiting = false;
   new ResizeObserver(() => {
     if (waiting) return;
@@ -542,6 +740,26 @@ function routerFacts(r, answers, internet) {
     ["Processor", orMissing(r.cpu_pct, percent)],
     ["Memory", orMissing(r.mem_pct, percent)],
     ["Temperature", has(r.temperature_c) ? `${Math.round(r.temperature_c)} °C` : ""],
+  ];
+}
+
+/** What is saved about a unit. */
+function pastFacts(mac, s, { router, internet }) {
+  if (!mac) {
+    const works = internet ? (internet.answers ? "Answered" : FAULTS[internet.fault].text) : "";
+    return [
+      ["Internet", works],
+      ["Download", has(router.down_mbps) ? `${fmt.rate(router.down_mbps)} Mbps` : ""],
+      ["Upload", has(router.up_mbps) ? `${fmt.rate(router.up_mbps)} Mbps` : ""],
+      ["Temperature", has(router.temperature_c) ? `${Math.round(router.temperature_c)} °C` : ""],
+    ];
+  }
+  if (!s) return [];
+  const b = s.backhaul;
+  return [
+    ["State", el("span", "", stateChip(s.state), ` ${STATES[s.state].text}`)],
+    ["Link speed", b && has(b.tx_mbps) ? fmt.mbps(b.tx_mbps) : "no link"],
+    ["Signal", b && has(b.rssi_dbm) ? `${b.rssi_dbm} dBm` : ""],
   ];
 }
 
