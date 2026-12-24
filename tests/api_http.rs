@@ -428,6 +428,11 @@ async fn the_past_of_devices_and_the_router() {
     assert_eq!((&v["router"]["reachable"], &v["internet"]), (&json!(true), &Value::Null));
     let v = n.get(&format!("/api/moment?at={}", slot_at - 3600)).await.json();
     assert_eq!((&v["watched"], &v["clients"], &v["router"]["reachable"]), (&json!(false), &json!([]), &json!(false)));
+    // From before devices were saved: the router answered all the same.
+    n.store.record_minute(&minute(slot_at - 7200, 900.0)).unwrap();
+    let v = n.get(&format!("/api/moment?at={}", slot_at - 7200)).await.json();
+    assert_eq!((&v["watched"], &v["devices_known"]), (&json!(true), &json!(false)));
+    assert_eq!((&v["router"]["reachable"], &v["satellites"][0]["state"]), (&json!(true), &json!("up")));
 
     let air = AirMinute {
         chip: "wifi1".into(),

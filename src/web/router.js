@@ -134,7 +134,7 @@ function mountPortsBefore({ tools, body }) {
         rows: rows.map((r, i) => {
           const devices = [...r.devices.values()];
           return {
-            key: r.key, title: `${unit(r.satellite)} ${r.port}: ${devices.map((d) => d.name).join(", ")}`, gaps: t.unwatched.devices, off: "Nothing on it",
+            key: r.key, title: `${unit(r.satellite)} ${r.port}: ${devices.map((d) => d.name).join(", ")}`, gaps: t.unwatched.jacks, off: "Nothing on it",
             apart: i > 0 && rows[i - 1].satellite !== r.satellite,
             spans: devices.flatMap((d, n) => d.spans.map((s) => ({ ...s, text: d.name, look: TURNS[n % TURNS.length] }))),
           };

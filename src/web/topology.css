@@ -93,7 +93,7 @@ path.net-load { stroke-width: 7; }
 .net-dim > button { opacity: .3; }
 .net-dim > button:hover, .net-dim > button:focus-visible { opacity: 1; }
 .net-past .net-box { border-style: dashed; }
-.net-nothing { padding: 2rem 0; text-align: center; }
+.net-nothing { padding: .75rem 0 1.25rem; }
 
 .net-spot { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem .6rem; margin-bottom: 1.1rem; font-size: .8125rem; }
 .net-picks { display: flex; flex-wrap: wrap; gap: .35rem; }

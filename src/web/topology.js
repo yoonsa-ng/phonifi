@@ -386,8 +386,9 @@ export function mountTopology({ tools, body }) {
     }
     setText(unit.first, first);
     setText(unit.second, second);
-    setText(unit.count, fmt.plural(clients.length, "device"));
-    setText(unit.none, noDevices(state));
+    const unsaved = past && !past.devices_known;
+    setText(unit.count, unsaved ? "" : fmt.plural(clients.length, "device"));
+    setText(unit.none, unsaved ? "Its devices were not saved then." : noDevices(state));
     unit.none.hidden = clients.length > 0;
     unit.devices.hidden = clients.length === 0;
     setAttribute(unit.devices, "aria-label", `Devices on ${title}`);
@@ -426,8 +427,10 @@ export function mountTopology({ tools, body }) {
     traffic.setAttribute("aria-pressed", lines.traffic);
     net.classList.toggle("net-past", Boolean(past));
     const empty = past && !past.watched;
-    setText(nothing, empty ? "Nobody was watching then, so there is nothing to show." : "");
-    nothing.hidden = !empty;
+    const text = !past ? "" : empty ? "Nobody was watching then, so there is nothing to show."
+      : past.devices_known ? "" : "Devices were not saved at that time, only the satellites were.";
+    setText(nothing, text);
+    nothing.hidden = !text;
     const [state, stale] = past ? [past, false] : [live.state, live.stale];
     spot.show(state.clients);
     render(state, stale);

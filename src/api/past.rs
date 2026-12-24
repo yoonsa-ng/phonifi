@@ -138,6 +138,11 @@ fn round(v: f32) -> f32 {
     (v * 100.0).round() / 100.0
 }
 
+/// The same as JSON shows it: without the noise of a short number made long.
+fn neat(v: f32) -> f64 {
+    (f64::from(v) * 100.0).round() / 100.0
+}
+
 fn tidy(v: Option<MinAvgMax>) -> Option<MinAvgMax> {
     v.map(|v| MinAvgMax { min: round(v.min), avg: round(v.avg), max: round(v.max) })
 }
@@ -321,10 +326,12 @@ async fn timeline(State(s): State<AppState>, params: Params) -> Answer {
     let router_at = slots_of(devices_at.iter().copied().chain(minutes.iter().flatten().map(|m| m.ts)));
     let answering = (current < end && s.internet.view(now).is_some()).then_some(current);
     let internet_at = slots_of(checked.iter().map(|m| m.ts).chain(answering));
+    let jacks_at = slots_of(slots.iter().filter(|x| x.link.is_some()).map(|x| x.ts));
     let unwatched = json!({
         "internet": gaps(&internet_at, from, end),
         "router": gaps(&router_at, from, end),
         "devices": gaps(&devices_at, from, end),
+        "jacks": gaps(&jacks_at, from, end),
     });
 
     let mut known: HashMap<Mac, KnownDevice> = known.into_iter().map(|d| (d.mac, d)).collect();
@@ -413,7 +420,7 @@ async fn moment(State(s): State<AppState>, params: Params) -> Answer {
             let same = live.clients.iter().find(|c| c.mac == x.mac);
             let guess = if x.signal.is_some() { Link::Wifi } else { same.map_or(Link::Wired, |c| c.link) };
             let signal = x.signal.map(|v| v.avg.round() as i32);
-            let mbps = |bytes: Option<u64>| bytes.map(|b| round((b as f64 * 8.0 / 1e6 / SLOT_S as f64) as f32));
+            let mbps = |bytes: Option<u64>| bytes.map(|b| neat((b as f64 * 8.0 / 1e6 / SLOT_S as f64) as f32));
             let (name, kind, owner) = called(&x.mac, &live, &mut known);
             let device = json!({
                 "mac": x.mac, "name": name, "kind": kind, "owner": owner,
@@ -444,9 +451,9 @@ async fn moment(State(s): State<AppState>, params: Params) -> Answer {
         })
         .collect();
     let average =
-        |pick: fn(&RouterMinute) -> Option<MinAvgMax>| blend(router.iter().map(|m| (pick(m), 1))).map(|v| round(v.avg));
+        |pick: fn(&RouterMinute) -> Option<MinAvgMax>| blend(router.iter().map(|m| (pick(m), 1))).map(|v| neat(v.avg));
     let heat: Vec<f32> = router.iter().filter_map(|m| m.temperature_c).collect();
-    let heat = (!heat.is_empty()).then(|| round(heat.iter().sum::<f32>() / heat.len() as f32));
+    let heat = (!heat.is_empty()).then(|| neat(heat.iter().sum::<f32>() / heat.len() as f32));
     // The longest one, if there were several.
     let lasted = |o: &InternetOutage| o.ended_at.unwrap_or(to).min(to) - o.started_at.max(from);
     let out = outages.iter().filter(|o| lasted(o) > 0).max_by_key(|o| lasted(o));
@@ -454,15 +461,20 @@ async fn moment(State(s): State<AppState>, params: Params) -> Answer {
         Some(o) => json!({"answers": false, "fault": o.fault, "ms": null}),
         None if checked.is_empty() => json!(null),
         None => {
-            let ms = blend(checked.iter().map(|m| (m.ms, 1))).map(|v| round(v.avg));
+            let ms = blend(checked.iter().map(|m| (m.ms, 1))).map(|v| neat(v.avg));
             json!({"answers": true, "fault": null, "ms": ms})
         }
     };
+    // Whatever is saved here came from the router. Satellites were saved long
+    // before devices were, so no devices does not mean no router.
+    let reachable =
+        !slots.is_empty() || !router.is_empty() || minutes.iter().flatten().any(|m| m.state != SatState::Unknown);
     Ok(Json(json!({
         "from": from, "to": to,
-        "watched": !slots.is_empty() || minutes.iter().any(|m| !m.is_empty()),
+        "watched": reachable || minutes.iter().any(|m| !m.is_empty()),
+        "devices_known": !slots.is_empty(),
         "router": {
-            "reachable": !slots.is_empty(), "internet": null, "temperature_c": heat,
+            "reachable": reachable, "internet": null, "temperature_c": heat,
             "down_mbps": average(|m| m.down), "up_mbps": average(|m| m.up),
         },
         "internet": internet,

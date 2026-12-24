@@ -237,7 +237,7 @@ export function mountRail({ show, fail }) {
       ...out.map((s) => el("p", "", el("strong", "", s.text))),
       ...here.slice(0, FEW).map((x) => el("p", "", name(x.text))),
       ...(here.length > FEW ? [el("p", "soft", `and ${here.length - FEW} more`)] : []),
-      ...(gap && !here.length ? [el("p", "", "Nobody was watching.")] : []),
+      ...(gap && !here.length ? [el("p", "", "Devices were not saved then.")] : []),
     );
     const left = e.clientX - track.getBoundingClientRect().left - tip.offsetWidth / 2;
     tip.style.left = `${Math.max(0, Math.min(track.clientWidth - tip.offsetWidth, left))}px`;

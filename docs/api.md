@@ -126,7 +126,7 @@ moved on a satellite is not in it.
 ### `GET /api/moment?at=1768440000`
 How it was in the five minutes that `at` lies in:
 ```json
-{"from": 1768440000, "to": 1768440300, "watched": true,
+{"from": 1768440000, "to": 1768440300, "watched": true, "devices_known": true,
  "router": {"reachable": true, "internet": null, "temperature_c": 64.0, "down_mbps": 19.4, "up_mbps": 2.1},
  "internet": {"answers": true, "fault": null, "ms": 10.4},
  "satellites": [{"mac": "...", "name": "Upstairs", "state": "up", "since": null,
@@ -137,7 +137,7 @@ How it was in the five minutes that `at` lies in:
 ```
 
 The parts are made like those of `/api/state`, with less in them. `watched` is
-false if nobody noted the devices then. `internet` is null if it was not
+false if nothing at all was saved then, `devices_known` if the devices were not. `internet` is null if it was not
 checked, `backhaul` if there was no link. `state` is the worst of these
 minutes, the rest are averages. `link`, `band` and `port` are null from before
 0.0.0.8. Names, kinds and owners are today's.
@@ -164,8 +164,8 @@ Who was where and what was out, as stretches of time: `internet` (`fault`; null
 if it is not checked), `router` (when it did not answer), `satellites` (each with `spans` of a
 `state`), `devices` (each with its `owner`, `spans` on a `satellite`, null for
 the router, and `jacks`: the times on a `port` of the router or a `satellite`),
-and `unwatched`: the times without data for the `internet`, the `router` and the
-`devices`. `hours` is 1 to 168; `to` moves the end into the past.
+and `unwatched`: the times without data for the `internet`, the `router`, the
+`devices` and the `jacks`. `hours` is 1 to 168; `to` moves the end into the past.
 
 ### `GET /api/speedtest?hours=24`
 `hours` is 1 to 720.
