@@ -88,8 +88,9 @@ pub struct SpeedtestConfig {
     /// be faster than any test over that cable can show.
     #[serde(default = "d_wired_limit")]
     pub wired_limit_mbps: u32,
-    /// Skip a scheduled test while anyone on the network is connected to one
-    /// of these ports on this machine, such as a video server's.
+    /// No test runs while another device is connected to one of these ports on
+    /// this machine, such as a video server's. That goes for the button too.
+    /// Programs in a container with its own network are not seen.
     #[serde(default)]
     pub skip_while_in_use: Vec<u16>,
 }
