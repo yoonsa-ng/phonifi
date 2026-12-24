@@ -8,7 +8,9 @@
 #
 # The Pi needs key login, passwordless sudo, the phoniquiti user and
 # /etc/phoniquiti/config.toml. PHONIQUITI_PORT is the port (default 8480).
-# This never touches the router, the settings or the history.
+# This never touches the router or the settings. The history is copied before a
+# new build may change its layout; going back uses the copy only if the previous
+# build cannot read the history any more.
 set -euo pipefail
 
 PI="${PHONIQUITI_PI:?set PHONIQUITI_PI=user@host, the Pi to deploy to}"
@@ -30,6 +32,15 @@ cd "$(dirname "$0")/.."
 # Runs on the Pi. Single-quoted: nothing in it is expanded here.
 REMOTE_LIB='
 bin=/usr/local/bin/phoniquiti
+db=/var/lib/phoniquiti/phoniquiti.db
+# With the files SQLite keeps beside it. The service must be stopped.
+copy_history() {
+  sudo test -f "$1" || return 0
+  for x in "" -wal -shm; do
+    sudo rm -f "$2$x"
+    if sudo test -f "$1$x"; then sudo cp -p "$1$x" "$2$x"; fi
+  done
+}
 code() { curl -s -o /dev/null -w "%{http_code}" --max-time 5 "$@" || true; }
 verify() {
   local want="$1" port="$2" ok=1 a h i addrs state=""
@@ -62,7 +73,17 @@ rollback() {
   echo "restoring the previous build"
   sudo install -m 755 -o root -g root $bin.prev $bin
   sudo systemctl restart phoniquiti
-  verify "$(sha256sum $bin.prev | cut -c1-64)" "$1" && echo "the previous build is healthy"
+  if ! verify "$(sha256sum $bin.prev | cut -c1-64)" "$1"; then
+    sudo test -f $db.prev || return 1
+    echo "trying again with the history from before the update; the present one stays as $db.newer"
+    sudo systemctl stop phoniquiti
+    copy_history $db $db.newer
+    copy_history $db.prev $db
+    sudo systemctl reset-failed phoniquiti || true
+    sudo systemctl start phoniquiti
+    verify "$(sha256sum $bin.prev | cut -c1-64)" "$1" || return 1
+  fi
+  echo "the previous build is healthy"
 }
 '
 
@@ -100,7 +121,11 @@ id phoniquiti > /dev/null 2>&1 || { echo "the phoniquiti user does not exist"; e
 chmod 755 "$dir" "$dir/phoniquiti"
 # The new build must accept the settings before it replaces anything.
 sudo -u phoniquiti "$dir/phoniquiti" --config /etc/phoniquiti/config.toml --check < /dev/null
-if [ -f $bin ] && [ "$(sha256sum $bin | cut -c1-64)" != "$want" ]; then sudo cp -p $bin $bin.prev; fi
+if [ -f $bin ] && [ "$(sha256sum $bin | cut -c1-64)" != "$want" ]; then
+  sudo cp -p $bin $bin.prev
+  sudo systemctl stop phoniquiti || true
+  copy_history $db $db.prev
+fi
 sudo install -m 755 -o root -g root "$dir/phoniquiti" $bin
 sudo install -m 644 -o root -g root "$dir/phoniquiti.service" /etc/systemd/system/phoniquiti.service
 sudo systemctl daemon-reload
