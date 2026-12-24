@@ -12,6 +12,9 @@
 # Allowed addresses: MACs for documentation (00:00:5e:00:53:xx, also with the
 # private bit, 02 or 06) and IPs in 192.168.50.x, 192.168.1.x and the
 # documentation ranges.
+#
+# Nobody but you can read a picture: look at each one. Here they are only
+# refused if they carry hidden text or camera data.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 2
 
@@ -25,7 +28,7 @@ if [ "${1:-}" = "--history" ]; then
     /^\+\+\+ b\// { f = substr($0, 7); next }
     /^\+/ && !/^\+\+\+/ && f != "Cargo.lock" { print c " " f " | " substr($0, 2) }'; } > "$tmp"
 else
-  git ls-files -z | grep -zv '^Cargo.lock$' | xargs -0 awk '{ print FILENAME " line " FNR " | " $0 }' > "$tmp"
+  git ls-files -z | grep -zvE '^Cargo\.lock$|\.png$' | xargs -0 awk '{ print FILENAME " line " FNR " | " $0 }' > "$tmp"
 fi
 
 bad=0
@@ -53,6 +56,11 @@ report "home or VPN addresses that look real" "$ips"
 report "private keys or tokens" "$(grep -E -- '-----BEGIN [A-Z ]*PRIVATE KEY-----|(^|[^A-Za-z0-9])(sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})|ssh-(ed25519|rsa) AAAA[A-Za-z0-9+/]{40,}' "$tmp")"
 
 report "personal folders" "$(grep -E '[A-Za-z]:\\Users\\|/c/Users/|/home/[a-z][a-z0-9_-]+/|/Users/[A-Za-z]' "$tmp" | grep -vE '^([0-9a-f]+ )?scripts/check-private\.sh ')"
+
+if [ "$mode" = files ]; then
+  report "pictures with hidden text" "$(git ls-files -z '*.png' | xargs -0 -r grep -alE 'tEXt|zTXt|iTXt|eXIf')"
+  report "pictures that are not PNG" "$(git ls-files | grep -iE '\.(jpe?g|gif|webp|heic|bmp|tiff?)$')"
+fi
 
 report "email addresses" "$(grep -E '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' "$tmp" | grep -vE 'noreply@anthropic\.com|@example\.(invalid|com)|@[a-z.]*\.(invalid|example)')"
 

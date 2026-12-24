@@ -1,5 +1,124 @@
 # Phoniquiti
 
-A self-hosted dashboard for the NETGEAR Orbi Pro WiFi 6 (SXK80). In development.
+**The dashboard your Orbi Pro wishes it had.**
 
-Try it without a router: `cargo run -- --demo`, then open http://127.0.0.1:8480.
+Phoniquiti is a self-hosted, UniFi-style web dashboard for the NETGEAR
+Orbi Pro WiFi 6 (SXK80). Netgear gives you a dated admin page and an
+upsell. Your router already knows the interesting things — satellite
+backhaul rate, signal, per-client link rates, what's up and what quietly
+died at 9:49 PM — it just never shows them to you. Phoniquiti asks it
+nicely, over SSH, and draws the picture.
+
+![The dashboard with a fictional network](docs/images/dashboard.png)
+
+> **Status:** early. It runs at one home, on firmware V4.3.3.200. Everything
+> that reads has been used there. The buttons are tested against a pretend
+> router only: none has been pressed on a real one yet, and the page says so
+> before it asks.
+
+## Why "Phoniquiti"?
+
+Ubiquiti's UniFi dashboard is beautiful. The SXR80's stock GUI is…
+not. Phoniquiti is exactly what the name says: a phony version of that
+beautiful dashboard, built for a router whose own interface never got
+the memo.
+
+## What you get
+
+- **Live topology** — Internet → router → satellites → every client,
+  with friendly names instead of MAC addresses
+- **Backhaul panel** — negotiated rate, RSSI and SNR for every satellite
+  link, with 24-hour history, so a degrading link is a chart, not a
+  surprise
+- **Outage log** — every satellite drop timestamped; when the other room
+  goes dark, there's a record of exactly when and for how long
+- **Client table** — per-client link rate, signal and radio, with
+  never-seen-before devices flagged
+- **Measured vs. negotiated** — optional scheduled iperf3 tests across
+  the backhaul, charted against the rate the radios claim
+- **Safe controls** — reboot a hung satellite from the couch, reboot the
+  router, kick a client; every action confirm-gated and logged
+- **An experience score** — because a network that ruined your evening
+  should have the decency to deduct its own points
+
+## How it works
+
+A single small service runs on a Raspberry Pi (or any Linux box on the
+LAN), polls the router over SSH every few seconds, keeps history in a
+local SQLite database, and serves the dashboard on your LAN and, if you
+use it, your tailnet. Nothing is exposed to the public internet, nothing
+phones home, and every personal detail — addresses, device names, your
+topology — lives in your config files, never in the code.
+
+New here? Run it with `--demo` and click around a fictional network
+first. That's also the network in all the screenshots.
+
+## Try it
+
+```sh
+cargo run -- --demo
+```
+
+Then open http://127.0.0.1:8480. The network in it is invented. Within half an
+hour a satellite hangs, drops and returns, and a new device shows up.
+
+![A satellite hangs: linked, but nothing behind it answers](docs/images/hung.png)
+
+## Requirements
+
+- An Orbi Pro WiFi 6 router (SXR80) with SSH enabled, and at least one
+  satellite (SXS80) for the good panels
+- A Linux host on the same LAN to run the service
+- Optional: iperf3 on both ends for the measured-throughput tests
+
+## Install
+
+[docs/setup.md](docs/setup.md) goes through it step by step. In short: give
+Phoniquiti its own SSH key, locked on the router to one small script, then
+install one program, one settings file and one systemd service.
+
+SSH is not a feature of the stock firmware. How to add it, and keep it through
+restarts, is in [orbi-sxr80-ssh](https://github.com/yoonsa-ng/orbi-sxr80-ssh).
+
+## Good to know
+
+- **A satellite tells less about its devices.** The router gives a signal in
+  dBm for its own Wi-Fi devices; for those on a satellite there is only a
+  score from 0 to 100, and link rates up to 15 minutes old.
+- **Disconnect works for devices on the router's own Wi-Fi**, and most come
+  back by themselves within seconds.
+- **A satellite that hangs completely may ignore the reboot button.** The
+  request travels over the network, and the satellite has to act on it. The
+  page tells you whether it came back.
+- **The speed test ends at the cable.** Over a 1 Gbit/s port it shows about
+  940 Mbit/s at most, however fast the satellite link is.
+- **Only the first satellite is speed-tested.**
+
+## Safety
+
+- The router accepts four commands from Phoniquiti's key: read, reboot the
+  router, reboot a satellite, disconnect a device. Everything else is refused
+  by the [script on the router](router/phoniquiti-gate).
+- Phoniquiti never asks for or stores the router's password.
+- The page has no login. It answers private addresses only, and refuses
+  whatever arrives through a proxy or tunnel. Anyone on your network can open
+  it, so leave the buttons off if you share your network with people who
+  should not press them. They are off until you turn them on.
+
+## Develop
+
+```sh
+cargo test
+sh tests/gate_test.sh    # the router's script, against pretend tools
+```
+
+[docs/api.md](docs/api.md) describes what the page reads,
+[docs/poll-format.md](docs/poll-format.md) what the router sends, and
+[demo/README.md](demo/README.md) the invented network.
+
+---
+
+*Phoniquiti is an independent project. It is not affiliated with,
+endorsed by, or sponsored by Ubiquiti Inc. or NETGEAR. UniFi and
+Ubiquiti are trademarks of Ubiquiti Inc.; Orbi and NETGEAR are
+trademarks of NETGEAR, Inc. MIT licensed.*

@@ -1,0 +1,107 @@
+# Setup
+
+The examples use `192.168.1.1` for the router. Run the commands on the Linux
+machine that will run Phoniquiti, in a copy of this repository, unless a step
+says otherwise.
+
+## 1. SSH on the router
+
+Follow [orbi-sxr80-ssh](https://github.com/yoonsa-ng/orbi-sxr80-ssh) until
+`ssh root@192.168.1.1` logs in from this machine.
+
+## 2. A user and a key for Phoniquiti
+
+```sh
+sudo useradd --system --home-dir /var/lib/phoniquiti --shell /usr/sbin/nologin phoniquiti
+sudo install -d -o phoniquiti -g phoniquiti -m 700 /var/lib/phoniquiti
+sudo install -d -g phoniquiti -m 750 /etc/phoniquiti
+sudo -u phoniquiti ssh-keygen -t ed25519 -N '' -C phoniquiti -f /var/lib/phoniquiti/router_key
+```
+
+## 3. The router's side
+
+Put the script on the router, and the key, locked to that script:
+
+```sh
+ssh root@192.168.1.1 'cat > /usr/sbin/phoniquiti-gate' < router/phoniquiti-gate
+{ printf 'command="/bin/sh /usr/sbin/phoniquiti-gate",restrict '
+  sudo cat /var/lib/phoniquiti/router_key.pub
+} | ssh root@192.168.1.1 'cat >> /root/.ssh/authorized_keys'
+```
+
+Save the router's host key, and compare its fingerprint with the one you know:
+
+```sh
+ssh-keyscan -t ed25519 192.168.1.1 | sudo tee /etc/phoniquiti/known_hosts
+sudo ssh-keygen -lf /etc/phoniquiti/known_hosts
+```
+
+Now check the lock. This must print `refused`:
+
+```sh
+sudo -u phoniquiti ssh -i /var/lib/phoniquiti/router_key -o IdentitiesOnly=yes \
+  -o UserKnownHostsFile=/etc/phoniquiti/known_hosts root@192.168.1.1 id
+```
+
+**This lasts until the router restarts.** The router rebuilds its system
+folders at every start. To keep both, add them to the boot image that
+orbi-sxr80-ssh describes, and write it as described there:
+
+- `usr/sbin/phoniquiti-gate`: the script, unchanged
+- `authorized_keys`: your present keys, plus the line you just added
+
+Without that, Phoniquiti says after a restart that the router cannot be
+reached, until you repeat this step.
+
+## 4. Install
+
+It needs [Rust](https://rustup.rs) and a C compiler
+(`sudo apt install build-essential`).
+
+```sh
+cargo build --release
+sudo install -m 755 target/release/phoniquiti /usr/local/bin/phoniquiti
+sudo install -g phoniquiti -m 640 examples/config.example.toml /etc/phoniquiti/config.toml
+sudo install -g phoniquiti -m 640 examples/aliases.example.json /etc/phoniquiti/aliases.json
+```
+
+Edit `/etc/phoniquiti/config.toml`; every setting is explained in it. Set at
+least the router's address and the `[canary]`, a wired device behind the
+satellite that is always on. Remove `[speedtest]` if you don't want it. Put
+your devices' names in `aliases.json`, or make it `{}`.
+
+```sh
+sudo -u phoniquiti phoniquiti --check
+sudo install -m 644 systemd/phoniquiti.service /etc/systemd/system/phoniquiti.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now phoniquiti
+```
+
+Open `http://<this machine>:8480`.
+
+Later updates can come from another computer: `scripts/deploy-pi.sh` builds for
+a Raspberry Pi, installs, checks, and goes back to the old build if a check
+fails.
+
+## 5. If you like
+
+**Speed test.** Install `iperf3` on this machine, and run `iperf3 --server` on
+a wired device behind the satellite. Name that device under `[speedtest]`.
+
+**Over a VPN.** Add the VPN's range to `allow_ranges` under `[server]`, for
+Tailscale `"100.64.0.0/10"`, and allow it in the service too:
+
+```sh
+sudo systemctl edit phoniquiti
+```
+
+```ini
+[Service]
+IPAddressAllow=100.64.0.0/10
+```
+
+**The buttons.** Turn on the ones you want under `[controls]`.
+
+**This machine and a 3D printer.** See `[extras]`.
+
+Restart Phoniquiti after a change: `sudo systemctl restart phoniquiti`.
