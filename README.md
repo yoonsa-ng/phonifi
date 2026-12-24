@@ -40,8 +40,8 @@ the memo.
   one line of time, so you see what went out together
 - **A page for every device** — where it was and when, its signal and traffic
   over time, and what happened with it
-- **Wi-Fi crowding** — how busy each channel is, and how much of that is the
-  neighbours
+- **Wi-Fi crowding** — how busy each channel is, how much of that is the
+  router itself, and how many other networks it hears
 - **Ports** — every jack with its speed, its traffic and who is plugged in; a
   tired cable that links at 100 Mbit/s stands out
 - **Outage log** — every satellite drop timestamped; when the other room

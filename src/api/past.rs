@@ -9,7 +9,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use serde::Serialize;
 use serde_json::json;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The length of a device's slots.
 const SLOT_S: i64 = 300;
@@ -197,6 +197,11 @@ fn spans<T: PartialEq>(rows: impl Iterator<Item = (Ts, T)>, length: i64) -> Vec<
     out
 }
 
+/// The slots these times are in, in order.
+fn slots_of(times: impl Iterator<Item = Ts>) -> Vec<Ts> {
+    times.map(|ts| ts.div_euclid(SLOT_S) * SLOT_S).collect::<BTreeSet<_>>().into_iter().collect()
+}
+
 /// The times between `from` and `to` that no slot covers.
 fn gaps(watched: &[Ts], from: Ts, to: Ts) -> Vec<Span<Nothing>> {
     let mut out = vec![];
@@ -238,11 +243,13 @@ async fn timeline(State(s): State<AppState>, params: Params) -> Answer {
     let live = super::snapshot(&s);
     let satellites: Vec<(Mac, String)> = live.satellites.iter().map(|x| (x.mac, x.name.clone())).collect();
     let macs: Vec<Mac> = satellites.iter().map(|x| x.0).collect();
-    let (mut slots, minutes, outages, events, known) = history(&s, move |store| {
+    let checks = s.internet.is_on();
+    let (mut slots, minutes, checked, outages, events, known) = history(&s, move |store| {
         let minutes = macs.iter().map(|m| store.minutes(m, from, end)).collect::<anyhow::Result<Vec<_>>>()?;
         Ok((
             store.device_slots(None, from, end)?,
             minutes,
+            if checks { store.internet_minutes(from, end)? } else { vec![] },
             store.internet_outages(from)?,
             store.events(from, end, None, 5000)?,
             store.devices(from)?,
@@ -262,8 +269,17 @@ async fn timeline(State(s): State<AppState>, params: Params) -> Answer {
             rx_bytes: None,
         }));
     }
-    let mut watched: Vec<Ts> = slots.iter().map(|x| x.ts).collect();
-    watched.dedup();
+    // Each was watched by itself: an older version kept no devices, and the
+    // internet is not always checked.
+    let devices_at = slots_of(slots.iter().map(|x| x.ts));
+    let router_at = slots_of(devices_at.iter().copied().chain(minutes.iter().flatten().map(|m| m.ts)));
+    let answering = (current < end && s.internet.view(now).is_some()).then_some(current);
+    let internet_at = slots_of(checked.iter().map(|m| m.ts).chain(answering));
+    let unwatched = json!({
+        "internet": gaps(&internet_at, from, end),
+        "router": gaps(&router_at, from, end),
+        "devices": gaps(&devices_at, from, end),
+    });
 
     let mut names: HashMap<Mac, (Option<String>, Option<Kind>)> =
         known.into_iter().map(|d| (d.mac, (d.name, d.kind))).collect();
@@ -308,11 +324,11 @@ async fn timeline(State(s): State<AppState>, params: Params) -> Answer {
     let events: Vec<Event> = events.into_iter().rev().collect();
     Ok(Json(json!({
         "from": from, "to": end,
-        "internet": internet,
+        "internet": checks.then_some(internet),
         "router": silent(&events, from, end),
         "satellites": satellites,
         "devices": devices,
-        "unwatched": gaps(&watched, from, end),
+        "unwatched": unwatched,
     })))
 }
 

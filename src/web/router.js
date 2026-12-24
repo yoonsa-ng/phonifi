@@ -146,8 +146,10 @@ function newJack() {
       // From the port's side: "to" goes out through it. On the internet's
       // port that is the upload.
       const known = j.link_mbps && has(j.to_mbps) && has(j.from_mbps) && !live.stale;
+      // It breaks between the two, not inside them.
+      const flowing = (mbps, way) => `${fmt.rate(mbps)} Mbps ${way}`.replaceAll(" ", "\u00a0");
       const [out, back] = j.internet ? ["up", "down"] : ["to it", "from it"];
-      put(flow, known ? `${fmt.rate(j.to_mbps)} Mbps ${out}, ${fmt.rate(j.from_mbps)} Mbps ${back}` : "");
+      put(flow, known ? `${flowing(j.to_mbps, out)}, ${flowing(j.from_mbps, back)}` : "");
       flow.hidden = !known;
     },
   };

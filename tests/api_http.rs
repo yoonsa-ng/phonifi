@@ -389,8 +389,16 @@ async fn the_past_of_devices_and_the_router() {
     let spans = lane["spans"].as_array().unwrap();
     assert_eq!(spans[0], json!({"from": slot_at, "to": slot_at + 300, "satellite": SATELLITE}));
     assert_eq!(spans[1]["satellite"], Value::Null);
-    assert_eq!((&v["satellites"][0]["mac"], &v["internet"], &v["router"]), (&json!(SATELLITE), &json!([]), &json!([])));
-    assert_eq!(v["unwatched"][0]["to"], json!(slot_at));
+    assert_eq!(
+        (&v["satellites"][0]["mac"], &v["internet"], &v["router"]),
+        (&json!(SATELLITE), &Value::Null, &json!([]))
+    );
+    assert_eq!(v["unwatched"]["devices"][0]["to"], json!(slot_at));
+    // The satellite's link says that the router was asked before that.
+    n.store.record_minute(&minute(slot_at - 240, 1500.0)).unwrap();
+    let v = n.get("/api/timeline?hours=1").await.json();
+    assert_eq!(v["unwatched"]["router"][0]["to"], json!(slot_at - 300));
+    assert_eq!(v["unwatched"]["devices"][0]["to"], json!(slot_at));
 
     let air = AirMinute {
         chip: "wifi1".into(),
@@ -449,6 +457,9 @@ async fn whether_the_internet_answered() {
     assert_eq!(v["points"], json!([{"ts": t, "tries": 12, "failed": 3, "ms": ms}]));
     assert_eq!(v["outages"], json!([{"id": 1, "started_at": t + 10, "ended_at": t + 25, "fault": "provider"}]));
     assert_eq!(v["summary"], json!({"watched_s": 60, "out_s": 15, "ms": 10.0}));
+    let v = n.get("/api/timeline?hours=1").await.json();
+    assert_eq!(v["internet"], json!([{"from": t + 10, "to": t + 25, "fault": "provider"}]));
+    assert_eq!(v["unwatched"]["internet"][0]["to"], json!(t.div_euclid(300) * 300));
 }
 
 #[tokio::test]

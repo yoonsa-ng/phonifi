@@ -397,8 +397,8 @@ function mountPast({ body }) {
         if (p.ts > at) gaps.push({ from: at, to: p.ts });
         at = p.ts + step;
       }
-      const row = { key: mac, title: device.name || mac, spans: spansOf(points, step, satellites) };
-      lane.show(points.length ? { from, to, hours, gaps, rows: [row] } : null);
+      const row = { key: mac, title: device.name || mac, gaps, spans: spansOf(points, step, satellites) };
+      lane.show(points.length ? { from, to, hours, rows: [row] } : null);
       return points.length ? { from, to, step, points: all } : null;
     },
   });

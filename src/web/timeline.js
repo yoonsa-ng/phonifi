@@ -1,6 +1,6 @@
 // Everything over one line of time: the internet, the router, the satellites
 // and every device. What happened as words is in the list below it.
-import { ask, el, FAULTS, onState, put, STATES, whileOn } from "./core.js";
+import { ask, el, FAULTS, put, STATES, whileOn } from "./core.js";
 import { fillLegend, lanes, rangeButtons } from "./chart.js";
 import { placeLook } from "./device.js";
 
@@ -30,14 +30,12 @@ export function mountTimeline({ tools, body }) {
   const note = el("p", "soft", "Loading…");
   let range = RANGES[0];
   let asked = 0;
-  let checked = false; // whether Phoniquiti checks the internet itself
   tools.append(rangeButtons(RANGES, (r) => {
     range = r;
     load();
   }));
   body.append(legend, note, picture.element);
   picture.element.hidden = true;
-  onState((state) => (checked = Boolean(state.internet)));
 
   async function load() {
     const [mine, hours] = [++asked, range.hours];
@@ -53,32 +51,33 @@ export function mountTimeline({ tools, body }) {
     }
   }
 
-  function draw({ from, to, internet, router, satellites, devices, unwatched: gaps }, hours) {
-    const watched = without(from, to, gaps);
-    const fine = (text) => watched.map((s) => ({ ...s, look: "good", text }));
+  function draw({ from, to, internet, router, satellites, devices, unwatched }, hours) {
+    const fine = (gaps) => without(from, to, gaps).map((s) => ({ ...s, look: "good", text: "Answered" }));
     const none = "No data for this time.";
     const rows = [];
-    if (checked) {
+    if (internet) {
       const out = internet.map((s) => ({ ...s, look: "dark", text: `Out: ${FAULTS[s.fault].label.toLowerCase()}` }));
-      rows.push({ key: "internet", title: "Internet", href: "#/internet", none, spans: [...fine("Answered"), ...out] });
+      const gaps = unwatched.internet;
+      rows.push({ key: "internet", title: "Internet", href: "#/internet", none, gaps, spans: [...fine(gaps), ...out] });
     }
     const silent = router.map((s) => ({ ...s, look: "dark", text: "Did not answer" }));
-    rows.push({ key: "router", title: "Router", href: "#/router", none, spans: [...fine("Answered"), ...silent] });
+    const asked = unwatched.router;
+    rows.push({ key: "router", title: "Router", href: "#/router", none, gaps: asked, spans: [...fine(asked), ...silent] });
     for (const s of satellites) {
       const spans = s.spans.map((x) => ({ ...x, look: LOOKS[x.state], text: STATES[x.state].label }));
-      rows.push({ key: s.mac, title: s.name, none, off: "No data", spans });
+      rows.push({ key: s.mac, title: s.name, none, off: "No data", gaps: asked, spans });
     }
     devices.forEach((d, i) => rows.push({
-      key: d.mac, title: d.name || d.mac, href: `#/devices/${d.mac}`, apart: i === 0,
+      key: d.mac, title: d.name || d.mac, href: `#/devices/${d.mac}`, apart: i === 0, gaps: unwatched.devices,
       spans: d.spans.map((s) => ({ ...s, ...placeLook(s.satellite, satellites) })),
     }));
-    picture.show({ from, to, hours, gaps, rows });
+    picture.show({ from, to, hours, rows });
     note.hidden = true;
 
     const items = [["good", "Works"], ["out", "Out"], ["on-router", "Device on the router"]];
     satellites.slice(0, 1).forEach((s) => items.push(["on-satellite", `Device on ${s.name}`]));
     if (satellites.length > 1) items.push(["on-other", "Device on another satellite"]);
-    if (gaps.length) items.push(["gap", "Phoniquiti was not watching"]);
+    if (rows.some((r) => r.gaps.length)) items.push(["gap", "No data"]);
     fillLegend(legend, items);
   }
 

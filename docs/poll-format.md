@@ -39,7 +39,7 @@ not UTF-8 can appear.
 | `@@ports` | per jack: number, `wan` or `lan`, Mbit/s (`0`: nothing plugged in), bytes received, bytes sent | `/sys/class/net/eth*` |
 | `@@jacks` | `MAC number`: which wired device is behind which jack | `brctl showmacs br-lan` |
 | `@@heat` | the hottest place on the chip, in °C | `/sys/class/thermal` |
-| `@@air wifiN` | how busy the channel is, in % of the time: with this network, with others; then the number of other networks heard | `apstats -r`, `wlanconfig athN list ap` |
+| `@@air wifiN` | how busy the channel is, in % of the time: with the router's own traffic, with everybody else's; then the number of other networks heard | `apstats -r`, `wlanconfig athN list ap` |
 | `@@internet` | `1` or `0`: is there a default route | `ip route` |
 | `@@topology` | `ROLE:AP:wifiN:athN:...`, ROLE is `NORMAL` or `BACKHAUL`; only the first four fields are printed | `/tmp/wifi_topology` |
 | `@@radio athN` | the frequency, such as `5.785`; empty if unknown | `iwconfig athN` |

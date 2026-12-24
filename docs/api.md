@@ -72,9 +72,10 @@ known data and must be shown greyed out, with `freshness.error`.
   `internet` is Phoniquiti's own check, or null if it is off or has not
   finished once. `fault`: `router` (it does not answer), `cable` (nothing on
   its internet jack), `provider` (everything up to there works).
-- `ports`: `to_mbps` leaves the router through that jack. `link_mbps` is 0 if
-  nothing is plugged in. `own_pct` and `others_pct` say for how much of the
-  time the channel is taken, by this network and by others.
+- `ports`: `to_mbps` leaves the router through that jack. `link_mbps` is null
+  if nothing is plugged in. `own_pct` and `others_pct` say for how much of the
+  time the channel is taken, by the router's own traffic and by everybody
+  else's, which can include that of a satellite.
 - `temperature_c`, the speeds, `ports` and the numbers in `radios` need the
   router script of 0.0.0.6 or later. Before that they are null or empty.
 - Clients are sorted by name. A satellite is not a client.
@@ -127,10 +128,11 @@ percent of the time, all as `min`, `avg` and `max`.
 `hours` is 1 to 720.
 
 ### `GET /api/timeline?hours=24`
-Who was where and what was out, as stretches of time: `internet` (`fault`),
-`router` (when it did not answer), `satellites` (each with `spans` of a
+Who was where and what was out, as stretches of time: `internet` (`fault`; null
+if it is not checked), `router` (when it did not answer), `satellites` (each with `spans` of a
 `state`), `devices` (each with `spans` on a `satellite`, null for the router),
-and `unwatched`. `hours` is 1 to 168; `to` moves the end into the past.
+and `unwatched`: the times without data for the `internet`, the `router` and the
+`devices`. `hours` is 1 to 168; `to` moves the end into the past.
 
 ### `GET /api/speedtest?hours=24`
 `hours` is 1 to 720.

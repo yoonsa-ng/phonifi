@@ -524,8 +524,9 @@ const percent = (part) => `${(part * 100).toFixed(3)}%`;
 
 /**
  * Bars over a common time, one row for each thing. `show` takes { from, to,
- * hours, gaps: [{ from, to }], rows: [{ key, title, href, spans }] }, a span
- * being { from, to, look, text }. What no span covers was "offline".
+ * hours, rows: [{ key, title, href, spans, gaps: [{ from, to }] }] }, a span
+ * being { from, to, look, text }. Gaps are times without data. What neither
+ * covers was "offline".
  */
 export function lanes(label) {
   const axis = el("div", "lane-axis");
@@ -597,7 +598,7 @@ export function lanes(label) {
       });
       r.bar.replaceChildren(
         svg("rect", { class: "base", x: 0, y: 6.5, width: "100%", height: 1 }),
-        ...d.gaps.map((g) => rect(g, "gap", 0, 14)),
+        ...item.gaps.map((g) => rect(g, "gap", 0, 14)),
         // What is wrong stands taller, so that it does not depend on colour.
         ...item.spans.map((s) => (s.look === "dark" ? rect(s, s.look, 0, 14) : rect(s, s.look, 3, 8))),
       );
@@ -629,8 +630,8 @@ export function lanes(label) {
     const at = (s) => s.from - slack <= ts && s.to + slack >= ts;
     // The tall ones come last and lie on top.
     const s = target.item.spans.filter(at).sort((a, b) => (b.look === "dark") - (a.look === "dark"))[0];
-    const gap = d.gaps.find(at);
-    const said = s ? [s.text, when(s)] : gap ? ["Phoniquiti was not watching", when(gap)] : [target.item.off || "Not connected"];
+    const gap = target.item.gaps.find(at);
+    const said = s ? [s.text, when(s)] : gap ? ["No data", when(gap)] : [target.item.off || "Not connected"];
     const time = d.hours > 24 ? fmt.dateTime(ts) : fmt.time(ts);
     tip.replaceChildren(
       el("p", "soft", time), el("strong", "name", target.item.title), ...said.map((text) => el("p", "", text)),

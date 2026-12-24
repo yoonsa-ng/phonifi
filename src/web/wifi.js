@@ -1,5 +1,5 @@
-// The air: how busy the channel of each radio is, and how much of it is other
-// people's.
+// The air: how busy the channel of each radio is, and how much of that is the
+// router itself.
 import { arrange, chip, el, fmt, has, onState, put } from "./core.js";
 import { askRouter, historyPart, NEEDS_SCRIPT } from "./chart.js";
 
@@ -24,8 +24,9 @@ export function mountWifi(now, past) {
   const grid = el("div", "radios");
   const none = el("p", "soft", NEEDS_SCRIPT);
   const about = el("p", "soft hint",
-    "A channel carries one sender at a time. Your part is what the router sent and received; the rest are neighbours, "
-      + "and anything else on that frequency, such as a microwave oven.");
+    "A channel carries one sender at a time. The router's part is what it sent and received itself. The others are "
+      + "neighbours, your own satellites if their channel overlaps, and anything else on that frequency, such as a "
+      + "microwave oven.");
   now.body.append(none, grid, about);
   const cards = new Map();
   let charted = "";
@@ -79,9 +80,9 @@ function newCard() {
         put(busy, `${pct(all)} in use`);
         own.style.width = pct(r.own_pct);
         others.style.width = pct(Math.min(100 - r.own_pct, r.others_pct));
-        meter.setAttribute("aria-label", `${pct(r.own_pct)} yours, ${pct(r.others_pct)} other people's`);
-        put(mine, `Yours ${pct(r.own_pct)}`);
-        put(theirs, `Other people's ${pct(r.others_pct)}`);
+        meter.setAttribute("aria-label", `${pct(r.own_pct)} the router, ${pct(r.others_pct)} others`);
+        put(mine, `Router ${pct(r.own_pct)}`);
+        put(theirs, `Others ${pct(r.others_pct)}`);
         put(words, text);
       }
       put(networks, !has(r.networks) ? "" : r.networks
@@ -99,8 +100,8 @@ function charts(radios) {
     specs: radios.map((r) => ({
       title: titleOf(r), unit: `in % of the time. ${useOf(r)}`, height: 190,
       series: [
-        { field: `${r.chip} own`, look: "one", label: "Yours", head: `${titleOf(r)}: yours`, tip: `yours, ${where(r)}`, words: pct },
-        { field: `${r.chip} others`, look: "two", label: "Other people's", tip: `other people's, ${where(r)}`, words: pct },
+        { field: `${r.chip} own`, look: "one", label: "Router", head: `${titleOf(r)}: router`, tip: `router, ${where(r)}`, words: pct },
+        { field: `${r.chip} others`, look: "two", label: "Others", tip: `others, ${where(r)}`, words: pct },
       ],
       range: () => [0, 100], words: fmt.number,
     })),

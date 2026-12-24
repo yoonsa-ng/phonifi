@@ -407,9 +407,10 @@ impl Engine {
                 None if checks.backhaul != Some(false) && !poll.complete => s.backhaul.take(),
                 None => None,
             };
+            let (tx_kbps, rx_kbps) = link.map(|l| self.rates.sure(l)).unwrap_or_default();
             let sample = Sample {
-                tx_kbps: rates.0,
-                rx_kbps: rates.1,
+                tx_kbps,
+                rx_kbps,
                 rssi_dbm: link.and_then(|l| l.rssi_dbm),
                 snr_db: link.and_then(|l| l.snr_db),
             };

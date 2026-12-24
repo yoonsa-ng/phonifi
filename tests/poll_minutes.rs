@@ -92,6 +92,26 @@ fn a_minute() {
 }
 
 #[test]
+fn control_frames_right_after_the_start_are_not_saved() {
+    let mut w = World::new();
+    for (i, kbps) in [48_000, 48_000, 1_921_600].into_iter().enumerate() {
+        set_link(&mut w, kbps, 1000 + i as u64 * 10);
+        w.step();
+    }
+    w.until(T0 + 60);
+    let tx = w.memory().minutes[0].tx_mbps.unwrap();
+    assert!(tx.min > 1900.0, "{tx:?}");
+    // A link that is slow all the time is saved as it is.
+    let mut w = World::new();
+    for i in 0..7 {
+        set_link(&mut w, 48_000, 1000 + i * 10);
+        w.step();
+    }
+    let tx = w.memory().minutes[0].tx_mbps;
+    assert_eq!(tx, Some(MinAvgMax { min: 48.0, avg: 48.0, max: 48.0 }));
+}
+
+#[test]
 fn a_minute_shows_the_worst_of_it() {
     let mut w = World::new();
     w.until(T0 + 50);

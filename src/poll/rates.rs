@@ -4,6 +4,10 @@ use crate::model::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 const WINDOW_S: i64 = 60;
+/// What control frames are sent at.
+const CONTROL_KBPS: u32 = 48_000;
+/// This many readings in a row are not all of control frames.
+const ENOUGH: usize = 3;
 
 /// The highest rate of the last minute, for each station and direction. One
 /// reading in three shows the slow rate of a control frame, not of the link.
@@ -45,6 +49,15 @@ impl RateWindow {
     pub fn best(&self, s: &Station) -> (Option<u32>, Option<u32>) {
         let Some(r) = self.stations.get(&(s.radio.clone(), s.mac)) else { return (None, None) };
         (r.list.iter().filter_map(|r| r.1).max(), r.list.iter().filter_map(|r| r.2).max())
+    }
+
+    /// The same for the history, which must not show a slow link after every
+    /// start: a slow rate counts only once there are enough readings.
+    pub fn sure(&self, s: &Station) -> (Option<u32>, Option<u32>) {
+        let enough = self.stations.get(&(s.radio.clone(), s.mac)).is_some_and(|r| r.list.len() >= ENOUGH);
+        let sure = |kbps: Option<u32>| kbps.filter(|k| enough || *k > CONTROL_KBPS);
+        let (tx, rx) = self.best(s);
+        (sure(tx), sure(rx))
     }
 }
 

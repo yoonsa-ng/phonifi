@@ -62,6 +62,11 @@ impl InternetWatch {
         this
     }
 
+    /// Whether anybody is asked at all.
+    pub fn is_on(&self) -> bool {
+        self.config.is_some()
+    }
+
     /// What the page shows. `None`: nobody knows.
     pub fn view(&self, now: Ts) -> Option<InternetView> {
         let every_s = self.config.as_ref()?.every_s as i64;
