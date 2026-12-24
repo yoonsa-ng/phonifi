@@ -19,7 +19,7 @@ function mount(what, ...args) {
 mount(mountHeader, document.getElementById("top"));
 mount(mountTopology, panel("topology", "Network", { wide: true }));
 mount(mountBackhaul, panel("backhaul", "Satellite link", { wide: true }));
-mount(mountClients, panel("clients", "Devices", { wide: true }));
 mount(mountOutages, panel("outages", "Outages"), panel("events", "What happened"));
+mount(mountClients, panel("clients", "Devices", { wide: true }));
 mount(mountActions, panel("actions", "Actions", { wide: true }));
 start();

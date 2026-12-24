@@ -179,13 +179,15 @@ export function panel(id, title, { wide = false } = {}) {
   return { section, heading, tools, body };
 }
 
+let windows = 0;
+
 /**
  * Opens a window over the page. `body` is an element, `buttons` a list of
  * elements. Returns { close, element }. Escape and a click outside close it.
  */
 export function openDialog({ title, body, buttons = [], onClose = null }) {
   const heading = el("h2", "", title);
-  heading.id = "dialog-title";
+  heading.id = `window-${++windows}-title`;
   const dialog = el("dialog", "");
   const close = () => dialog.close();
   const x = button("×", close, "quiet close");

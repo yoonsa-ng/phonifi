@@ -80,6 +80,7 @@ first. `hours` is 1 to 720. More than 1500 points are merged into equal steps
 
 100 minus the points, never below 0. `score` is null while the state of the
 network is unknown. `kind`: `link_rate`, `signal`, `outages`, `dark_now`.
+`satellite` is the one it is about; if several are dark, the first of them.
 Largest deduction first. The rules are in `src/score.rs`.
 
 ### `GET /api/actions?limit=50`
