@@ -72,7 +72,12 @@ const bars = (className = "net-bars") =>
   svg("svg", { class: className, viewBox: "0 0 16 14", "aria-hidden": "true" },
     ...[4, 7, 10, 13].map((height, i) => svg("rect", { x: i * 4, y: 14 - height, width: 3, height, rx: 0.8 })));
 
-const plug = () => drawing(16, "M5.5 1.5V5M10.5 1.5V5M3.5 5h9v2.5a4.5 4.5 0 0 1-9 0zM8 12v3", "net-plug");
+/** The end of a network cable: contacts, clip, and the cable leaving below. */
+const plug = () =>
+  svg("svg", { class: "net-plug", viewBox: "0 0 16 16", "aria-hidden": "true" },
+    svg("path", { class: "net-cord", d: "M8 12v4" }),
+    svg("path", { class: "net-body", d: "M2.7 1.2h10.6v8.6h-2.2V12H4.9V9.8H2.7zM6.1 9.8V7.2h3.8v2.6" }),
+    svg("path", { class: "net-contacts", d: "M4.7 1.9v3M6.9 1.9v3M9.1 1.9v3M11.3 1.9v3" }));
 
 /** Words for screen readers, where the page shows a drawing. */
 const unseen = (text) => el("span", "net-unseen", text);

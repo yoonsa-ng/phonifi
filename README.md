@@ -1,3 +1,5 @@
+<img src="docs/images/logo.png" width="96" alt="Phoniquiti's logo">
+
 # Phoniquiti
 
 **The dashboard your Orbi Pro wishes it had.**

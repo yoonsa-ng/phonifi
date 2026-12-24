@@ -366,7 +366,7 @@ async fn the_page_and_its_files() {
         ("/app.css".into(), CSS),
         ("/core.js".into(), JS),
     ];
-    for panel in ["header", "topology", "backhaul", "clients", "outages", "controls"] {
+    for panel in ["header", "topology", "backhaul", "clients", "outages", "controls", "extras"] {
         files.extend([(format!("/{panel}.js"), JS), (format!("/{panel}.css"), CSS)]);
     }
     for (path, kind) in &files {
@@ -375,12 +375,17 @@ async fn the_page_and_its_files() {
         // Nothing from elsewhere, nothing the policy would block, and no way
         // for a device's name to become markup.
         let text = String::from_utf8(r.body).unwrap().replace("http://www.w3.org/2000/svg", "");
+        // The logo's own colour gradient, inside the same file.
+        let text = if path == "/icon.svg" { text.replace("url(#g)", "") } else { text };
         for bad in
             ["http:", "https:", "url(", "@import", " style=", "innerHTML", "outerHTML", "insertAdjacent", "eval("]
         {
             assert!(!text.contains(bad), "{path} has {bad}");
         }
     }
+    let r = n.get("/icon-180.png").await;
+    assert_eq!((r.status, r.headers["content-type"].to_str().unwrap()), (StatusCode::OK, "image/png"));
+    assert!(r.body.starts_with(b"\x89PNG"));
 }
 
 #[tokio::test]

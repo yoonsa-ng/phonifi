@@ -76,12 +76,13 @@ fn web_page() -> Router<AppState> {
     const CSS: &str = "text/css; charset=utf-8";
     macro_rules! files {
         ($($path:literal, $kind:expr, $file:literal;)*) => {
-            Router::new()$(.route($path, page($kind, include_str!(concat!("web/", $file)))))*
+            Router::new()$(.route($path, page($kind, include_bytes!(concat!("web/", $file)))))*
         };
     }
     files! {
         "/", "text/html; charset=utf-8", "index.html";
         "/icon.svg", "image/svg+xml", "icon.svg";
+        "/icon-180.png", "image/png", "icon-180.png";
         "/app.css", CSS, "app.css";
         "/app.js", JS, "app.js";
         "/core.js", JS, "core.js";
@@ -102,7 +103,7 @@ fn web_page() -> Router<AppState> {
     }
 }
 
-fn page(content_type: &'static str, body: &'static str) -> MethodRouter<AppState> {
+fn page(content_type: &'static str, body: &'static [u8]) -> MethodRouter<AppState> {
     // no-cache: an updated Phoniquiti must not meet an old page.
     get(move || async move { ([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "no-cache")], body) })
 }

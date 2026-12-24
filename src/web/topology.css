@@ -50,11 +50,15 @@
 .net-new { color: var(--accent); font-size: .75rem; font-weight: 700; }
 .net-is-new .net-kind { color: var(--accent); }
 
-.net-bars, .net-plug { flex: none; width: .95rem; height: .85rem; }
+.net-bars { flex: none; width: .95rem; height: .85rem; }
+.net-plug { flex: none; width: 1.1rem; height: 1.1rem; margin-block: -.1rem; margin-right: -.075rem; }
 .net-bars rect { fill: var(--line-strong); }
 .net-level-1 rect:nth-child(-n+1), .net-level-2 rect:nth-child(-n+2),
 .net-level-3 rect:nth-child(-n+3), .net-level-4 rect { fill: var(--soft); }
-.net-plug path { fill: none; stroke: var(--soft); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.net-plug path { fill: none; stroke: var(--soft); stroke-width: 1.2; stroke-linejoin: round; }
+.net-plug .net-cord { stroke-width: 3.4; }
+.net-plug .net-contacts { stroke: #d6a329; stroke-width: 1.25; }
+[data-theme="light"] .net-plug .net-contacts { stroke: #a87708; }
 
 /* State marks, on chips and on the lines. */
 .net-mark { flex: none; width: .85rem; height: .85rem; }
