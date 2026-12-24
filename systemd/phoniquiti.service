@@ -1,0 +1,54 @@
+[Unit]
+Description=Phoniquiti, a dashboard for the Orbi Pro
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=phoniquiti
+Group=phoniquiti
+ExecStart=/usr/local/bin/phoniquiti --config /etc/phoniquiti/config.toml
+Restart=on-failure
+RestartSec=5
+
+# The history and the router key live in /var/lib/phoniquiti, the shared SSH
+# connection in /run/phoniquiti. Nothing else is writable.
+StateDirectory=phoniquiti
+StateDirectoryMode=0700
+RuntimeDirectory=phoniquiti
+RuntimeDirectoryMode=0700
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+
+# The home network only, enforced by the kernel as well as by Phoniquiti. To
+# use it over a VPN, add the VPN's range in a drop-in:
+#   systemctl edit phoniquiti  ->  [Service] IPAddressAllow=...
+IPAddressDeny=any
+IPAddressAllow=localhost link-local 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7
+
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectProc=invisible
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+MemoryMax=200M
+CPUQuota=60%
+
+[Install]
+WantedBy=multi-user.target
