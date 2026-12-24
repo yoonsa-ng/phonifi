@@ -85,7 +85,11 @@ dialog {
 dialog::backdrop { background: rgb(0 0 0 / .6); }
 dialog .buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; margin-top: 1.25rem; }
 
-#toasts { position: fixed; right: 1rem; bottom: 1rem; z-index: 10; display: grid; gap: .5rem; max-width: min(24rem, calc(100vw - 2rem)); }
+#toasts {
+  position: fixed; inset: auto 1rem 1rem auto; z-index: 10; max-width: min(24rem, calc(100vw - 2rem));
+  margin: 0; padding: 0; border: 0; background: none; color: inherit; overflow: visible;
+}
+.toast + .toast { margin-top: .5rem; }
 .toast { padding: .7rem 1rem; background: var(--raised); border: 1px solid var(--line-strong); border-left: 4px solid var(--accent); border-radius: 7px; }
 .toast.critical { border-left-color: var(--critical); }
 .toast.good { border-left-color: var(--good); }

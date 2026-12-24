@@ -265,8 +265,7 @@ function askFirst(kind, target, onSent) {
       dialog.close();
     } catch (e) {
       // Without an answer nobody knows whether it was sent.
-      const unsure = e.message === "Phoniquiti is not answering.";
-      const text = e.message + (unsure ? " The request may have been sent. The list of actions will show it." : "");
+      const text = e.message + (e.silent ? " The request may have been sent. The list of actions will show it." : "");
       if (!dialog.element.open) toast(text, "critical");
       problem.textContent = text;
       // No second try from here: the question may no longer be the right one.

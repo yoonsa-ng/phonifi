@@ -93,8 +93,10 @@ Largest deduction first. The rules are in `src/score.rs`.
 ```
 
 Newest first; `limit` is 1 to 500. `wait_until`: a reboot is refused until
-then, because one was sent a moment ago. `tested` is false until the buttons
-have been tried on a real router; the page says so before it asks.
+then, because one was sent a moment ago. While the router reboots, the time
+given for the satellites is the latest possible one, 10 minutes. `tested` is
+false until the buttons have been tried on a real router; the page says so
+before it asks.
 
 ## Changing
 
@@ -110,8 +112,8 @@ Body `{}`. Starts a test now. `202 {"ok": true}`; the result appears in the
 list. `409` if one is running, or cannot run now, with the reason.
 
 ### `POST /api/actions/disconnect`, `/reboot-satellite`, `/reboot-router`
-Body `{"mac": "...", "confirm": true}`; no `mac` for the router. Without
-`confirm` it is a `400`. `202 {"ok": true, "id": 7}` once the action is
+Body `{"mac": "...", "confirm": true}`. Without `confirm`, or with a `mac` for
+the router, it is a `400`. `202 {"ok": true, "id": 7}` once the action is
 written down; what became of it appears in the list. `403` if the button is
 turned off in the settings, `404` for a device or satellite that is not
 connected or not known, `409` with the reason if it cannot be done now.

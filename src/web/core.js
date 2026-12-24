@@ -109,7 +109,10 @@ export function start() {
 // Asking the server
 // ---------------------------------------------------------------------------
 
-/** The JSON answer. Throws an Error whose message can be shown as it is. */
+/**
+ * The JSON answer. Throws an Error whose message can be shown as it is; its
+ * `silent` is true if no answer came, so that nobody knows what happened.
+ */
 export async function ask(path, options = {}) {
   const stop = new AbortController();
   const timer = setTimeout(() => stop.abort(), 15000);
@@ -121,7 +124,9 @@ export async function ask(path, options = {}) {
     return body;
   } catch (e) {
     // The browser's own wording for "no connection" helps nobody.
-    if (e instanceof TypeError || e.name === "AbortError") throw new Error("Phoniquiti is not answering.");
+    if (e instanceof TypeError || e.name === "AbortError") {
+      throw Object.assign(new Error("Phoniquiti is not answering."), { silent: true });
+    }
     throw e;
   } finally {
     clearTimeout(timer);
@@ -207,8 +212,17 @@ export function openDialog({ title, body, buttons = [], onClose = null }) {
 /** A short message at the edge of the page that goes away by itself. */
 export function toast(text, kind = "") {
   const t = el("div", `toast ${kind}`, text);
-  document.getElementById("toasts").append(t);
-  setTimeout(() => t.remove(), 8000);
+  const box = document.getElementById("toasts");
+  box.append(t);
+  // Opened again, it lies above a window that was opened since.
+  if (box.showPopover) {
+    if (box.matches(":popover-open")) box.hidePopover();
+    box.showPopover();
+  }
+  setTimeout(() => {
+    t.remove();
+    if (box.hidePopover && !box.children.length && box.matches(":popover-open")) box.hidePopover();
+  }, 8000);
 }
 
 /** Label and value pairs. Pairs without a value are left out. */

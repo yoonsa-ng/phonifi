@@ -518,12 +518,15 @@ function satelliteFacts(s, state, stale) {
   const why = s.state === "up" ? "" : s.failing.map((check) => CHECKS[check]).join("; ");
   return [
     ["State", el("span", "", stateChip(s.state), ` ${STATES[s.state].text}`)],
-    ["Since", orMissing(s.since, (ts) => fmt.dateTime(ts) + lasting)],
+    // For one that works, this is often only when Phoniquiti started. How long
+    // the link has lasted says more.
+    ["Since", s.state === "up" ? null : orMissing(s.since, (ts) => fmt.dateTime(ts) + lasting)],
     ["Why", why && why[0].toUpperCase() + why.slice(1)],
     // Without a link there is nothing to report about it.
     ...(b ? [
       ["Link speed", orMissing(b.tx_mbps, fmt.mbps)],
       ["Highest possible", orMissing(b.ceiling_mbps, fmt.mbps)],
+      ["Connected for", orMissing(b.connected_s, fmt.duration)],
       ["Signal", orMissing(b.rssi_dbm, (v) => `${v} dBm`)],
       ["Signal to noise", orMissing(b.snr_db, (v) => `${v} dB`)],
       ["Channel", orMissing(b.channel, (v) => (has(b.width_mhz) ? `${v}, ${b.width_mhz} MHz wide` : `${v}`))],
