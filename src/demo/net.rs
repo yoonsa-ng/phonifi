@@ -105,6 +105,60 @@ pub fn ip(last: u8) -> String {
 }
 
 // ---------------------------------------------------------------------------
+// The router's jacks and radios
+// ---------------------------------------------------------------------------
+
+/// Average bytes a second through the internet jack: in and out.
+pub const INTERNET_PER_S: (f64, f64) = (2.3e6, 2.4e5);
+
+/// A Wi-Fi chip of the router.
+pub struct Chip {
+    pub name: &'static str,
+    /// Percent of the time the channel is in use on a quiet day, by the
+    /// router and by others, and how much more it gets in the evening.
+    pub own: (f64, f64),
+    pub others: (f64, f64),
+    /// Other people's networks on the channel.
+    pub networks: u32,
+}
+
+pub const CHIPS: [Chip; 3] = [
+    Chip { name: "wifi0", own: (7.0, 16.0), others: (2.5, 4.0), networks: 3 },
+    Chip { name: "wifi1", own: (6.0, 5.0), others: (27.0, 24.0), networks: 14 },
+    Chip { name: "wifi2", own: (9.0, 14.0), others: (3.0, 3.0), networks: 1 },
+];
+
+impl Chip {
+    /// Percent of the time at `t`: the router's part and the others'.
+    /// `evening`: from 0 to 1, how much of the evening's rush there is.
+    pub fn busy(&self, t: i64, evening: f64) -> (f64, f64) {
+        let seed = 0xb000 + self.name.bytes().map(u64::from).sum::<u64>();
+        let part = |(quiet, more): (f64, f64), salt| {
+            (quiet + more * evening) * (1.0 + 0.45 * noise(seed + salt, t, 45) + 0.25 * noise(seed + salt + 1, t, 900))
+        };
+        (part(self.own, 0), part(self.others, 2))
+    }
+}
+
+pub fn temperature(t: i64, evening: f64) -> f64 {
+    61.5 + 3.0 * evening + 1.6 * noise(0xc001, t, 1800) + 0.7 * noise(0xc002, t, 200)
+}
+
+/// How long the internet takes to answer, in milliseconds.
+pub fn answer_ms(t: i64, evening: f64) -> f64 {
+    let spike = if chance(0xc003, t.div_euclid(5)) > 0.985 { 25.0 } else { 0.0 };
+    10.5 + 3.5 * evening + 1.5 * noise(0xc004, t, 40) + 1.2 * noise(0xc005, t, 1500) + spike
+}
+
+/// 0 to 1: how busy the network is. It peaks at half past eight in the
+/// evening.
+pub fn evening(second_of_day: i64) -> f64 {
+    let off = (second_of_day - (20 * HOUR + 1800)).abs();
+    let off = off.min(DAY - off);
+    (1.0 - off as f64 / (4 * HOUR) as f64).max(0.0)
+}
+
+// ---------------------------------------------------------------------------
 // Devices
 // ---------------------------------------------------------------------------
 
@@ -166,7 +220,8 @@ pub static GARAGE_LINK: Phy = Phy { kbps: &[1_201_000, 1_152_900, 1_080_900, 972
 
 #[derive(Clone, Copy)]
 pub enum Via {
-    /// Port on the satellite, and its speed in Mbit/s.
+    /// The jack on its unit, and the speed in Mbit/s. The router's first one
+    /// leads to the internet.
     Wired(u8, u32),
     /// The kind of link, and the signal in dBm.
     Wifi(&'static Phy, i32),
@@ -229,14 +284,14 @@ pub static DEVICES: [Dev; 24] = {
         d(0, 0x40, 21, "WORK-LAPTOP", PC, "", Router, Wifi(&AX5, -44), 95e3, Some(-(3 * HOUR + 622))),
         d(2, 0x41, 22, "Blue phone", PHONE, "Example Phone 5", Router, Wifi(&AX5, -58), 21e3, Some(-(HOUR + 3017))),
         d(0, 0x42, 23, "Living room TV", "TV", "Example TV 55", Router, Wifi(&AC5, -51), 410e3, Some(-(5 * HOUR + 140))),
-        d(0, 0x43, 24, "DESK-PC", "Desktop", "", Router, Wired(1, 1000), 0.0, None),
-        d(0, 0x44, 25, "Game console", "Game Console", "", Router, Wired(2, 1000), 0.0, None),
+        d(0, 0x43, 24, "DESK-PC", "Desktop", "", Router, Wired(2, 1000), 0.0, None),
+        d(0, 0x44, 25, "Game console", "Game Console", "", Router, Wired(3, 1000), 0.0, None),
         d(0, 0x45, 26, "Thermostat", IOT, "Example Thermostat 2", Router, Wifi(&N24, -57), 14.0, None),
         d(0, 0x46, 27, "Kitchen speaker", "Media Player", "", Router, Wifi(&AC5, -62), 9e3, None),
         d(2, 0x47, 28, "Tablet", "Tablet", "Example Tab 9", Router, Wifi(&AX5, -60), 60e3, Some(-(6 * HOUR + 1511))),
         d(0, 0x48, 29, "Printer", "Printer", "Example Printer 100", Router, Wifi(&OLD24, -66), 3.0, None),
         d(0, 0x49, 30, NOTHING, IOT, "", Router, Wifi(&OLD24, -73), 5.0, None),
-        d(0, 0x4a, 31, "Lamps & Blinds", IOT, "", Router, Wired(3, 100), 0.0, None),
+        d(0, 0x4a, 31, "Lamps & Blinds", IOT, "", Router, Wired(4, 100), 0.0, None),
         d(0, 0x4b, 32, "Doorbell", IOT, "", Router, Wifi(&N24, -69), 700.0, None),
         d(0, 0x4c, 41, "NAS", "Network Storage", "Example NAS 4", Upstairs, Wired(1, 1000), 0.0, None),
         d(0, 0x4d, 42, "Bedroom TV", "TV", "", Upstairs, Wired(2, 100), 0.0, None),
@@ -294,6 +349,13 @@ pub struct Spell {
     pub from: i64,
     pub to: i64,
 }
+
+/// When the provider's line was dead before the demo, and for how long.
+pub const LINE_DEAD: [(i64, i64); 3] = [
+    (-(17 * DAY + 3 * HOUR + 920), 41 * MIN),
+    (-(5 * DAY + 11 * HOUR + 2205), 130),
+    (-(9 * HOUR + 1335), 6 * MIN + 20),
+];
 
 pub struct PastOutage {
     pub unit: Unit,

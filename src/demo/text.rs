@@ -42,9 +42,12 @@ pub fn poll(story: &Story, start: Ts, t: i64) -> Vec<u8> {
     let mut out = Vec::with_capacity(24_000);
     line!(out, "@@phoniquiti 1");
     system(&mut out, t, t - story.boot(t));
+    ports(&mut out, story, t);
     line!(out, "@@internet\n1");
     stations(&mut out, story, t);
     satellites(&mut out, story, t);
+    air(&mut out, t);
+    jacks(&mut out, story, t);
     satellite_devices(&mut out, story, start, t);
     link_rates(&mut out, story, start, t);
     devices(&mut out, story, start, t);
@@ -96,6 +99,39 @@ fn system(out: &mut Vec<u8>, t: i64, up: i64) {
     let total = 890_560;
     let used = 429_000 + (12_000.0 * noise(908, t, 300)) as i64;
     line!(out, "Mem:{total:>15}{used:>11}{:>11}{:>11}{:>11}{:>11}", total - used, 14_600, 13_316, 69_712);
+}
+
+/// The router's jacks: number, side, speed, bytes in and out.
+fn ports(out: &mut Vec<u8>, story: &Story, t: i64) {
+    let up = t - story.boot(t);
+    let (down, up_per_s) = INTERNET_PER_S;
+    line!(out, "@@ports");
+    let plugged = story.present(t);
+    for port in 2..=5 {
+        let dev = plugged.iter().find(|s| s.unit == Unit::Router && matches!(s.dev.via, Via::Wired(p, _) if p == port));
+        let mbps = dev.map_or(0, |s| if let Via::Wired(_, mbps) = s.dev.via { mbps } else { 0 });
+        let per_s = if dev.is_some() { 6e5 / f64::from(port) } else { 0.0 };
+        let seed = 0xd000 + u64::from(port);
+        line!(out, "{port} lan {mbps} {} {}", grow(seed, up, per_s / 5.0), grow(seed + 16, up, per_s));
+    }
+    line!(out, "1 wan 2500 {} {}", grow(0xd001, up, down), grow(0xd011, up, up_per_s));
+    line!(out, "@@heat\n{:.0}", temperature(t, 0.4));
+}
+
+fn air(out: &mut Vec<u8>, t: i64) {
+    for chip in &CHIPS {
+        let (own, others) = chip.busy(t, 0.4);
+        line!(out, "@@air {}\n{own:.0} {others:.0} {}", chip.name, chip.networks);
+    }
+}
+
+fn jacks(out: &mut Vec<u8>, story: &Story, t: i64) {
+    line!(out, "@@jacks");
+    for s in story.present(t).iter().filter(|s| s.unit == Unit::Router) {
+        if let Via::Wired(port, _) = s.dev.via {
+            line!(out, "{} {port}", s.dev.mac);
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------

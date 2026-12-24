@@ -160,6 +160,8 @@ fn the_routers_load() {
     let mut w = World::new();
     let system = |uptime, busy, total| SystemInfo {
         uptime_s: Some(uptime),
+        clock_s: Some(uptime as f64),
+        temperature_c: None,
         load1: Some(2.25),
         cpu_busy_ticks: Some(busy),
         cpu_total_ticks: Some(total),

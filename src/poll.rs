@@ -3,10 +3,13 @@
 mod clients;
 mod minutes;
 mod names;
+mod radios;
 mod rates;
 mod roster;
-mod words;
+mod slots;
+pub(crate) mod words;
 
+pub(crate) use minutes::Stat;
 pub use rates::{ceiling_mbps, RateWindow};
 
 use crate::config::{Aliases, Config};
@@ -18,9 +21,10 @@ use crate::model::*;
 use crate::parse::parse_poll;
 use crate::source::{RawPoll, Source, SourceError};
 use clients::{role_of, unit_of, Scene, Unit};
-use minutes::{Minutes, Sample};
+use minutes::{Minutes, RouterMinutes, Sample};
 use names::Names;
 use roster::Roster;
+use slots::Slots;
 use std::cmp::Reverse;
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
@@ -35,6 +39,8 @@ const NOTE_EVERY_S: i64 = 60;
 const SETTLE_S: i64 = 600;
 /// A satellite the router no longer lists is forgotten after this.
 const FORGET_S: i64 = 600;
+/// Traffic is not worked out over a longer time: the page calls it live.
+const TRAFFIC_GAP_S: f64 = 90.0;
 
 /// Turns polls into snapshots. Holds no clock and does no I/O besides
 /// `History`, so tests can feed it any sequence of polls.
@@ -55,12 +61,19 @@ pub struct Engine {
     ticks: Option<(u64, u64)>,
     uptime_s: Option<u64>,
     router_restarted: Option<Ts>,
+    /// The jacks' counters at the last poll, and the router's clock then.
+    traffic: Option<(f64, Vec<PortReport>)>,
+    router_minutes: RouterMinutes,
+    slots: Slots,
 
     satellites: Vec<Satellite>,
     rates: RateWindow,
-    roster: Roster,
+    /// `None` before the first good poll.
+    roster: Option<Roster>,
     devices: HashMap<Mac, DeviceMemory>,
     devices_noted: Option<Ts>,
+    /// What the store was told to remember.
+    named: HashMap<Mac, (String, Option<Kind>)>,
     /// What the devices say about themselves, by address.
     announcements: Option<watch::Receiver<Arc<Heard>>>,
     /// The last answers that were read, and what they said, by device.
@@ -116,11 +129,15 @@ impl Engine {
             ticks: None,
             uptime_s: None,
             router_restarted: None,
+            traffic: None,
+            router_minutes: RouterMinutes::default(),
+            slots: Slots::default(),
             satellites: vec![],
             rates: RateWindow::default(),
-            roster: Roster::default(),
+            roster: None,
             devices: HashMap::new(),
             devices_noted: None,
+            named: HashMap::new(),
             announcements: None,
             heard: None,
             clues: HashMap::new(),
@@ -147,6 +164,7 @@ impl Engine {
                 problems: vec![],
             },
             router: RouterView::default(),
+            internet: None,
             satellites: vec![],
             clients: vec![],
         }
@@ -170,10 +188,13 @@ impl Engine {
     /// A poll that worked.
     pub fn apply(&mut self, now: Ts, poll: &RouterPoll, canary_ok: Option<bool>) -> Snapshot {
         self.router_answered(now);
-        let router = self.router(now, poll);
+        let mut router = self.router(now, poll);
         self.rates.add(now, &poll.stations, poll.complete);
         self.check_satellites(now, poll, canary_ok);
         let clients = self.clients(now, poll);
+        router.radios = radios::views(poll, &clients);
+        self.router_minutes.add(now, Some(&router), self.history.as_ref());
+        self.slots.add(now, &clients, self.history.as_ref());
         let snapshot = Snapshot {
             freshness: Freshness {
                 last_good_poll: Some(now),
@@ -211,6 +232,9 @@ impl Engine {
             }
             s.minutes.add(now, s.tracker.state, None, self.history.as_ref());
         }
+
+        self.router_minutes.add(now, None, self.history.as_ref());
+        self.slots.turn(now, self.history.as_ref());
 
         let mut snapshot = self.shown.clone().unwrap_or_else(|| self.empty(now));
         snapshot.router.reachable = false;
@@ -252,8 +276,15 @@ impl Engine {
         self.ticks = ticks.or(self.ticks);
         if s.uptime_s.zip(self.uptime_s).is_some_and(|(new, old)| new < old) {
             self.router_restarted = Some(now);
+            let booted = now - s.uptime_s.and_then(|s| i64::try_from(s).ok()).unwrap_or(0);
+            self.record(booted, EventKind::RouterRestarted, None, "The router restarted".into());
+            if let Some(roster) = &mut self.roster {
+                roster.router_restarted(booted);
+            }
         }
         self.uptime_s = s.uptime_s.or(self.uptime_s);
+        let ports = self.ports(poll);
+        let internet = ports.iter().find(|p| p.internet);
         RouterView {
             reachable: true,
             internet: poll.internet,
@@ -264,7 +295,41 @@ impl Engine {
                 .mem_used_kb
                 .zip(s.mem_total_kb.filter(|t| *t > 0))
                 .map(|(used, total)| used as f32 / total as f32 * 100.0),
+            temperature_c: s.temperature_c,
+            down_mbps: internet.and_then(|p| p.from_mbps),
+            up_mbps: internet.and_then(|p| p.to_mbps),
+            ports,
+            radios: vec![],
         }
+    }
+
+    /// The jacks, with what went through each since the last poll.
+    fn ports(&mut self, poll: &RouterPoll) -> Vec<PortView> {
+        let old = self.traffic.take();
+        let seconds = |then: f64| {
+            let s = poll.system.clock_s? - then;
+            (s >= 1.0 && s <= TRAFFIC_GAP_S).then_some(s)
+        };
+        let views = poll.ports.iter().map(|p| {
+            let before = old
+                .as_ref()
+                .and_then(|(clock, ports)| Some((seconds(*clock)?, ports.iter().find(|x| x.port == p.port)?)));
+            // The counters start again with the router.
+            let rate = |now: u64, pick: fn(&PortReport) -> u64| {
+                let (s, before) = before?;
+                Some((now.checked_sub(pick(before))? as f64 * 8.0 / 1e6 / s) as f32)
+            };
+            PortView {
+                port: p.port,
+                internet: p.internet,
+                link_mbps: p.link_mbps,
+                to_mbps: rate(p.tx_bytes, |x| x.tx_bytes),
+                from_mbps: rate(p.rx_bytes, |x| x.rx_bytes),
+            }
+        });
+        let views = views.collect();
+        self.traffic = poll.system.clock_s.map(|clock| (clock, poll.ports.clone()));
+        views
     }
 
     // -----------------------------------------------------------------------
@@ -375,7 +440,8 @@ impl Engine {
             }
         } else {
             if c.to.is_dark() && !c.from.is_dark() {
-                text += &roster::went_with_it(self.roster.count_on(s.report.mac));
+                let devices = self.roster.as_ref().map_or(0, |r| r.count_on(s.report.mac));
+                text += &roster::went_with_it(devices);
             }
             text += &words::before(c.from, lasted);
         }
@@ -417,7 +483,7 @@ impl Engine {
             units: &units,
             rates: &self.rates,
             names: &Names::new(&self.aliases, &self.satellite_names, poll),
-            was_on_satellite: &|mac| self.roster.was_on_satellite(mac),
+            was_on_satellite: &|mac| self.roster.as_ref().is_some_and(|r| r.was_on_satellite(mac)),
         }
         .clients();
 
@@ -453,7 +519,7 @@ impl Engine {
         sort_clients(&mut clients);
 
         self.note_devices(now, &mut clients);
-        self.tell_comings_and_goings(now, poll.complete, &clients);
+        self.tell_comings_and_goings(now, poll.complete, &mut clients);
         clients
     }
 
@@ -509,6 +575,7 @@ impl Engine {
                 Err(e) => tracing::warn!("could not save who is present: {e:#}"),
             }
             self.devices_noted = Some(now);
+            self.note_names(clients);
         }
         for c in clients {
             let known = self.devices.get(&c.mac);
@@ -517,10 +584,31 @@ impl Engine {
         }
     }
 
-    fn tell_comings_and_goings(&mut self, now: Ts, complete: bool, clients: &[ClientView]) {
+    fn note_names(&mut self, clients: &[ClientView]) {
+        let news: Vec<(Mac, String, Option<Kind>)> = clients
+            .iter()
+            .filter(|c| c.automatic.name_source != NameSource::Mac || c.automatic.kind.is_some())
+            .map(|c| (c.mac, c.automatic.name.clone(), c.automatic.kind))
+            .filter(|(mac, name, kind)| self.named.get(mac).is_none_or(|(n, k)| (n, k) != (name, kind)))
+            .collect();
+        if news.is_empty() {
+            return;
+        }
+        match self.history.remember_names(&news) {
+            Ok(()) => self.named.extend(news.into_iter().map(|(mac, name, kind)| (mac, (name, kind)))),
+            Err(e) => tracing::warn!("could not save what the devices are called: {e:#}"),
+        }
+    }
+
+    fn tell_comings_and_goings(&mut self, now: Ts, complete: bool, clients: &mut [ClientView]) {
         let recent = |t: Option<Ts>| t.is_some_and(|t| (0..SETTLE_S).contains(&(now - t)));
         let restarted = recent(self.router_restarted);
-        let mut roster = std::mem::take(&mut self.roster);
+        let mut roster = self.roster.take().unwrap_or_else(|| {
+            Roster::new(self.history.here(now).unwrap_or_else(|e| {
+                tracing::warn!("could not read since when devices are here: {e:#}");
+                HashMap::new()
+            }))
+        });
         let find = |mac: Mac| self.satellites.iter().position(|s| s.report.mac == mac);
         let excused = |place: Option<Mac>| {
             let satellite = place.and_then(find).map(|i| &self.satellites[i]);
@@ -534,7 +622,16 @@ impl Engine {
         for e in roster.update(now, clients, complete, excused, name_of) {
             self.record(e.at, e.kind, e.mac, e.text);
         }
-        self.roster = roster;
+        let news = roster.take_news();
+        if !news.is_empty() {
+            if let Err(e) = self.history.save_here(&news) {
+                tracing::warn!("could not save since when devices are here: {e:#}");
+            }
+        }
+        for c in clients {
+            c.here = roster.here(&c.mac);
+        }
+        self.roster = Some(roster);
     }
 }
 

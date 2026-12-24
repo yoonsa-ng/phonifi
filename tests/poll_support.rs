@@ -29,7 +29,7 @@ pub fn config(extra: &str) -> Config {
 }
 
 pub fn radio(name: &str, role: RadioRole, mhz: u32) -> Radio {
-    Radio { name: name.into(), role, frequency_mhz: Some(mhz) }
+    Radio { name: name.into(), role, frequency_mhz: Some(mhz), chip: None }
 }
 
 pub fn station(radio: &str, mac: Mac) -> Station {

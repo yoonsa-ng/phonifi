@@ -9,6 +9,7 @@ mod text;
 use crate::control::{Commander, NotDone, Order, Sending};
 use crate::discover::{Clue, Heard};
 use crate::history::History;
+use crate::internet::MadeUp;
 use crate::model::{SatState, Ts};
 use crate::source::{RawPoll, Source, SourceError};
 use std::net::Ipv4Addr;
@@ -70,6 +71,12 @@ impl DemoSource {
 
     pub fn commander(&self) -> DemoCommander {
         DemoCommander { stage: self.stage.clone() }
+    }
+
+    /// The fictional internet, as somebody at home would see it.
+    pub fn internet(&self) -> MadeUp {
+        let stage = self.stage.clone();
+        Box::new(move |now| stage.story().internet(stage.time(now)))
     }
 
     /// The raw poll at a given moment. `poll` calls this with the real time.

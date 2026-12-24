@@ -1,10 +1,10 @@
-//! One line of history per satellite and minute.
+//! One line of history per minute, for each satellite and for the router.
 
 use crate::history::History;
 use crate::model::*;
 
 #[derive(Debug, Default)]
-struct Stat {
+pub struct Stat {
     min: f32,
     max: f32,
     sum: f32,
@@ -12,13 +12,13 @@ struct Stat {
 }
 
 impl Stat {
-    fn add(&mut self, value: Option<f32>) {
+    pub fn add(&mut self, value: Option<f32>) {
         let Some(v) = value else { return };
         (self.min, self.max) = if self.n == 0 { (v, v) } else { (self.min.min(v), self.max.max(v)) };
         self.sum += v;
         self.n += 1;
     }
-    fn result(&self) -> Option<MinAvgMax> {
+    pub fn result(&self) -> Option<MinAvgMax> {
         (self.n > 0).then(|| MinAvgMax { min: self.min, avg: self.sum / self.n as f32, max: self.max })
     }
 }
@@ -91,6 +91,63 @@ impl Minutes {
         };
         if let Err(e) = history.record_minute(&minute) {
             tracing::warn!("could not save a minute: {e:#}");
+        }
+    }
+}
+
+/// Collects the current minute of the router.
+#[derive(Debug, Default)]
+pub struct RouterMinutes {
+    ts: Ts,
+    down: Stat,
+    up: Stat,
+    temperature: Stat,
+    air: Vec<(String, Stat, Stat)>,
+}
+
+impl RouterMinutes {
+    /// Every attempt to poll calls this, with `None` if it failed.
+    pub fn add(&mut self, now: Ts, router: Option<&RouterView>, history: &dyn History) {
+        let ts = now.div_euclid(60) * 60;
+        if ts != self.ts {
+            let done = std::mem::replace(self, Self { ts, ..Self::default() });
+            done.write(history);
+        }
+        let Some(r) = router else { return };
+        self.down.add(r.down_mbps);
+        self.up.add(r.up_mbps);
+        self.temperature.add(r.temperature_c);
+        for radio in &r.radios {
+            let Some((own, others)) = radio.own_pct.zip(radio.others_pct) else { continue };
+            let i = self.air.iter().position(|a| a.0 == radio.chip).unwrap_or_else(|| {
+                self.air.push((radio.chip.clone(), Stat::default(), Stat::default()));
+                self.air.len() - 1
+            });
+            self.air[i].1.add(Some(own));
+            self.air[i].2.add(Some(others));
+        }
+    }
+
+    fn write(self, history: &dyn History) {
+        let minute = RouterMinute {
+            ts: self.ts,
+            down: self.down.result(),
+            up: self.up.result(),
+            temperature_c: self.temperature.result().map(|t| t.avg),
+            air: self
+                .air
+                .into_iter()
+                .filter_map(|(chip, own, others)| {
+                    Some(AirMinute { chip, own: own.result()?, others: others.result()? })
+                })
+                .collect(),
+        };
+        // An old script in the router reports none of it.
+        if minute == (RouterMinute { ts: self.ts, ..RouterMinute::default() }) {
+            return;
+        }
+        if let Err(e) = history.record_router_minute(&minute) {
+            tracing::warn!("could not save a minute of the router: {e:#}");
         }
     }
 }

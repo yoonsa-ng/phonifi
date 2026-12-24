@@ -55,6 +55,9 @@ pub fn parse_poll(text: &[u8]) -> RouterPoll {
         devices: devices::devices(&sections, p),
         leases: devices::leases(&sections, p),
         link_events: satellite::link_events(&sections),
+        ports: system::ports(&sections, p),
+        jacks: system::jacks(&sections, p),
+        air: system::air(&sections, p),
         complete,
         problems: problems.0.into_iter().map(String::from).collect(),
     }

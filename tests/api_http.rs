@@ -10,6 +10,7 @@ use phoniquiti::config::ServerConfig;
 use phoniquiti::control::{Controls, Nobody};
 use phoniquiti::extras::Extras;
 use phoniquiti::history::History;
+use phoniquiti::internet::InternetWatch;
 use phoniquiti::model::*;
 use phoniquiti::speedtest::SpeedTests;
 use phoniquiti::store::Store;
@@ -47,6 +48,7 @@ fn snapshot(last_good_poll: Option<Ts>) -> Snapshot {
             problems: vec!["ports".into()],
         },
         router: RouterView { reachable: true, internet: Some(true), load1: Some(2.4), ..Default::default() },
+        internet: None,
         satellites: vec![SatelliteView {
             mac: mac(0x10),
             name: "Upstairs".into(),
@@ -82,6 +84,7 @@ struct Net {
 /// No speed test, and every button off.
 fn app_state(live: watch::Receiver<Arc<Snapshot>>, store: Arc<Store>, server: ServerConfig) -> AppState {
     let speed = SpeedTests::start(None, store.clone(), live.clone(), false);
+    let internet = InternetWatch::start(None, store.clone(), live.clone(), None);
     let controls = Controls::start(Default::default(), Arc::new(Nobody), store.clone(), live.clone());
     AppState {
         live,
@@ -89,6 +92,7 @@ fn app_state(live: watch::Receiver<Arc<Snapshot>>, store: Arc<Store>, server: Se
         server: Arc::new(server),
         speed,
         controls,
+        internet,
         extras: Extras::new(Default::default(), Path::new(""), true),
     }
 }
@@ -190,7 +194,7 @@ async fn state_is_as_documented() {
     assert_eq!((r.status, r.headers["cache-control"].to_str().unwrap()), (StatusCode::OK, "no-store"));
     let v = r.json();
     let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(" ");
-    assert_eq!(keys(&v), "clients demo freshness router satellites version");
+    assert_eq!(keys(&v), "clients demo freshness internet router satellites version");
     assert_eq!(keys(&v["freshness"]), "age_s error last_good_poll now problems stale stale_after_s");
     let s = &v["satellites"][0];
     assert_eq!((&s["mac"], &s["state"], &s["failing"]), (&json!(SATELLITE), &json!("degraded"), &json!(["canary"])));
@@ -338,9 +342,113 @@ async fn outages_and_events() {
     for bad in ["days=0", "days=x", "days=3651"] {
         n.get(&format!("/api/outages?{bad}")).await.is_error(400, "days");
     }
-    for bad in ["limit=0", "limit=501", "limit=-5", "limit="] {
+    for bad in ["limit=0", "limit=2001", "limit=-5", "limit="] {
         n.get(&format!("/api/events?{bad}")).await.is_error(400, "limit");
     }
+}
+
+#[tokio::test]
+async fn the_past_of_devices_and_the_router() {
+    let n = net();
+    let phone = "00:00:5e:00:53:21";
+    let gone = "00:00:5e:00:53:33";
+    for path in ["devices/x/history", "devices/00:00:5e:00:53:99/history"] {
+        let r = n.get(&format!("/api/{path}")).await;
+        assert!(r.status == 400 || r.status == 404, "{path}");
+    }
+    let slot_at = (now() - 1200).div_euclid(300) * 300;
+    let slot = |ts, n, satellite| DeviceSlot {
+        ts,
+        mac: mac(n),
+        satellite,
+        signal: Some(MinAvgMax { min: 50.0, avg: 60.0, max: 70.0 }),
+        tx_bytes: Some(1000),
+        rx_bytes: None,
+    };
+    n.store.note_devices(slot_at, &[mac(0x21), mac(0x33)]).unwrap();
+    n.store.remember_names(&[(mac(0x33), "Old phone".into(), Some(Kind::Phone))]).unwrap();
+    n.store.record_device_slots(&[slot(slot_at, 0x21, Some(mac(0x10))), slot(slot_at, 0x33, None)]).unwrap();
+    n.store.record_device_slots(&[slot(slot_at + 300, 0x21, None)]).unwrap();
+
+    let v = n.get("/api/devices").await.json();
+    assert_eq!(v["devices"].as_array().unwrap().len(), 2);
+    let old = v["devices"].as_array().unwrap().iter().find(|d| d["mac"] == gone).unwrap();
+    assert_eq!(
+        (&old["name"], &old["kind"], &old["last_seen"]),
+        (&json!("Old phone"), &json!("phone"), &json!(slot_at))
+    );
+
+    let v = n.get(&format!("/api/devices/{gone}/history?hours=2")).await.json();
+    assert_eq!((&v["device"]["name"], &v["step_s"]), (&json!("Old phone"), &json!(300)));
+    assert_eq!(v["to"].as_i64().unwrap() - v["from"].as_i64().unwrap(), 7200);
+    let points: Vec<_> = v["points"].as_array().unwrap().iter().map(|p| (&p["ts"], &p["online"])).collect();
+    assert_eq!(points, [(&json!(slot_at), &json!(1.0)), (&json!(slot_at + 300), &json!(0.0))]);
+
+    let v = n.get("/api/timeline?hours=1").await.json();
+    let lane = v["devices"].as_array().unwrap().iter().find(|d| d["mac"] == phone).unwrap().clone();
+    let spans = lane["spans"].as_array().unwrap();
+    assert_eq!(spans[0], json!({"from": slot_at, "to": slot_at + 300, "satellite": SATELLITE}));
+    assert_eq!(spans[1]["satellite"], Value::Null);
+    assert_eq!((&v["satellites"][0]["mac"], &v["internet"], &v["router"]), (&json!(SATELLITE), &json!([]), &json!([])));
+    assert_eq!(v["unwatched"][0]["to"], json!(slot_at));
+
+    let air = AirMinute {
+        chip: "wifi1".into(),
+        own: MinAvgMax { min: 1.0, avg: 2.0, max: 3.0 },
+        others: MinAvgMax { min: 10.0, avg: 20.0, max: 30.0 },
+    };
+    let ts = now().div_euclid(60) * 60 - 60;
+    let m = RouterMinute { ts, down: Some(air.own), up: None, temperature_c: Some(61.0), air: vec![air] };
+    n.store.record_router_minute(&m).unwrap();
+    let v = n.get("/api/router?hours=1").await.json();
+    let down = json!({"min": 1.0, "avg": 2.0, "max": 3.0});
+    assert_eq!(v["points"], json!([{"ts": ts, "down": down, "up": null, "temperature_c": 61.0}]));
+    let others = json!({"min": 10.0, "avg": 20.0, "max": 30.0});
+    assert_eq!(v["air"], json!([{"chip": "wifi1", "points": [{"ts": ts, "own": down, "others": others}]}]));
+
+    for (path, word) in [
+        ("devices?days=0".to_string(), "days"),
+        (format!("devices/{phone}/history?hours=721"), "hours"),
+        ("router?hours=x".into(), "hours"),
+        ("timeline?hours=169".into(), "hours"),
+        (format!("timeline?to={}", now() + 900), "to"),
+        ("internet?hours=0".into(), "hours"),
+        ("events?mac=x".into(), "MAC"),
+    ] {
+        n.get(&format!("/api/{path}")).await.is_error(400, word);
+    }
+}
+
+#[tokio::test]
+async fn whether_the_internet_answered() {
+    let n = net();
+    let v = n.get("/api/internet").await.json();
+    assert_eq!((&v["enabled"], &v["points"], &v["checks"]), (&json!(false), &json!([]), &json!([])));
+    assert_eq!(n.get("/api/state").await.json()["internet"], Value::Null);
+
+    // The demo asks nobody: the answers are made up.
+    let answers: phoniquiti::internet::MadeUp = Box::new(|_| Some(12.5));
+    let config = phoniquiti::config::Config::demo().internet;
+    let state = app_state(n.live.subscribe(), n.store.clone(), ServerConfig::default());
+    let internet = InternetWatch::start(config, n.store.clone(), n.live.subscribe(), Some(answers));
+    let app = router(AppState { internet: internet.clone(), ..state }).unwrap();
+    let t = now().div_euclid(60) * 60 - 600;
+    let ms = Some(MinAvgMax { min: 9.0, avg: 10.0, max: 11.0 });
+    n.store.record_internet_minute(&InternetMinute { ts: t, tries: 12, failed: 3, ms }).unwrap();
+    let o = InternetOutage { id: 0, started_at: t + 10, ended_at: Some(t + 25), fault: Fault::Provider };
+    n.store.save_internet_outage(&o).unwrap();
+    let n = Net { app, ..n };
+    while internet.view(now()).is_none() {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let live = n.get("/api/state").await.json()["internet"].clone();
+    assert_eq!(live, json!({"answers": true, "ms": 12.5, "since": null, "fault": null}));
+    let v = n.get("/api/internet?hours=1").await.json();
+    assert_eq!((&v["enabled"], &v["checks"], &v["every_s"]), (&json!(true), &json!(["1.1.1.1", "8.8.8.8"]), &json!(5)));
+    let ms = json!({"min": 9.0, "avg": 10.0, "max": 11.0});
+    assert_eq!(v["points"], json!([{"ts": t, "tries": 12, "failed": 3, "ms": ms}]));
+    assert_eq!(v["outages"], json!([{"id": 1, "started_at": t + 10, "ended_at": t + 25, "fault": "provider"}]));
+    assert_eq!(v["summary"], json!({"watched_s": 60, "out_s": 15, "ms": 10.0}));
 }
 
 #[tokio::test]

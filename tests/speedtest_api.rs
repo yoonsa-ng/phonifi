@@ -11,6 +11,7 @@ use phoniquiti::config::{Config, SpeedtestConfig};
 use phoniquiti::control::{Controls, Nobody};
 use phoniquiti::demo::{DemoSource, Scene};
 use phoniquiti::extras::Extras;
+use phoniquiti::internet::InternetWatch;
 use phoniquiti::model::*;
 use phoniquiti::poll::Engine;
 use phoniquiti::speedtest::SpeedTests;
@@ -42,6 +43,7 @@ fn net(speedtest: Option<SpeedtestConfig>) -> Net {
     let picture = engine.ingest(now(), DemoSource::with_scene(now(), Scene::Calm).at(now()));
     let (live, rx) = watch::channel(Arc::new(picture));
     let speed = SpeedTests::start(speedtest, store.clone(), rx.clone(), true);
+    let internet = InternetWatch::start(None, store.clone(), rx.clone(), None);
     let controls = Controls::start(Default::default(), Arc::new(Nobody), store.clone(), rx.clone());
     let app = router(AppState {
         live: rx,
@@ -49,6 +51,7 @@ fn net(speedtest: Option<SpeedtestConfig>) -> Net {
         server: Default::default(),
         speed,
         controls,
+        internet,
         extras: Extras::new(Default::default(), Path::new(""), true),
     })
     .unwrap();

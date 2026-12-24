@@ -2,7 +2,7 @@
 
 use super::sections::Sections;
 use super::{Problems, MAX_LIST};
-use crate::model::{Radio, RadioRole, SystemInfo};
+use crate::model::{AirReport, Mac, PortReport, Radio, RadioRole, SystemInfo};
 use std::collections::HashMap;
 
 pub fn system(sections: &Sections, problems: &mut Problems) -> SystemInfo {
@@ -27,6 +27,7 @@ pub fn system(sections: &Sections, problems: &mut Problems) -> SystemInfo {
             }
             [uptime, _] if info.uptime_s.is_none() => {
                 info.uptime_s = uptime.split('.').next().and_then(|s| s.parse().ok());
+                info.clock_s = uptime.parse().ok().filter(|s: &f64| s.is_finite());
             }
             [load1, _, _, tasks, _] if tasks.contains('/') => {
                 info.load1 = load1.parse().ok().filter(|l: &f32| l.is_finite() && *l >= 0.0);
@@ -34,7 +35,13 @@ pub fn system(sections: &Sections, problems: &mut Problems) -> SystemInfo {
             _ => {}
         }
     }
-    let SystemInfo { uptime_s, load1, cpu_busy_ticks, cpu_total_ticks: _, mem_total_kb, mem_used_kb } = &info;
+    // Some routers count in thousandths of a degree.
+    info.temperature_c = sections
+        .first("heat")
+        .and_then(|s| s.body.trim().parse::<f32>().ok())
+        .map(|t| if t > 1000.0 { t / 1000.0 } else { t })
+        .filter(|t| (1.0..200.0).contains(t));
+    let SystemInfo { uptime_s, load1, cpu_busy_ticks, mem_total_kb, mem_used_kb, .. } = &info;
     if uptime_s.is_none()
         || load1.is_none()
         || cpu_busy_ticks.is_none()
@@ -67,6 +74,67 @@ pub fn internet(sections: &Sections, problems: &mut Problems) -> Option<bool> {
     }
 }
 
+/// The router's jacks. A script from before 0.0.0.6 does not report them, and
+/// that is no problem.
+pub fn ports(sections: &Sections, problems: &mut Problems) -> Vec<PortReport> {
+    let mut ports: Vec<PortReport> = Vec::new();
+    for line in sections.first("ports").into_iter().flat_map(|s| s.lines()) {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        let port = || {
+            let [port, side @ ("wan" | "lan"), mbps, rx, tx] = cols[..] else { return None };
+            Some(PortReport {
+                port: port.parse().ok().filter(|p| (1..=16).contains(p))?,
+                internet: side == "wan",
+                link_mbps: Some(mbps.parse().ok()?).filter(|m| *m > 0),
+                rx_bytes: rx.parse().ok()?,
+                tx_bytes: tx.parse().ok()?,
+            })
+        };
+        match port() {
+            Some(p) if !ports.iter().any(|x| x.port == p.port) => ports.push(p),
+            _ => problems.add("Some of the router's ports could not be read."),
+        }
+    }
+    ports.sort_by_key(|p| p.port);
+    ports
+}
+
+/// Which jack each device is behind.
+pub fn jacks(sections: &Sections, problems: &mut Problems) -> Vec<(Mac, u8)> {
+    let mut jacks = Vec::new();
+    for line in sections.first("jacks").into_iter().flat_map(|s| s.lines()).take(MAX_LIST) {
+        let jack = line.split_once(' ').and_then(|(mac, port)| Some((mac.parse().ok()?, port.trim().parse().ok()?)));
+        match jack {
+            Some(j) => jacks.push(j),
+            None => problems.add("Some of the devices at the router's ports could not be read."),
+        }
+    }
+    jacks
+}
+
+/// How busy the air is around each Wi-Fi chip.
+pub fn air(sections: &Sections, problems: &mut Problems) -> Vec<AirReport> {
+    let mut air: Vec<AirReport> = Vec::new();
+    for section in sections.all("air").take(MAX_LIST) {
+        let Some(chip) = radio_name(section.arg) else { continue };
+        let percent = |s: &str| s.parse::<f32>().ok().filter(|p| (0.0..=100.0).contains(p));
+        let cols: Vec<&str> = section.body.split_whitespace().collect();
+        let [own, others, networks] = cols[..] else {
+            problems.add("How busy the air is could not be read.");
+            continue;
+        };
+        if !air.iter().any(|a| a.chip == chip) {
+            air.push(AirReport {
+                chip: chip.to_string(),
+                own_pct: percent(own),
+                others_pct: percent(others),
+                networks: networks.parse().ok(),
+            });
+        }
+    }
+    air
+}
+
 /// `ath0`. A dot marks a VLAN interface, which is not a radio.
 pub fn radio_name(raw: &str) -> Option<&str> {
     let name = raw.split_whitespace().next()?;
@@ -75,7 +143,7 @@ pub fn radio_name(raw: &str) -> Option<&str> {
 
 /// Every radio that any section names, in the order of the `@@radio` ones.
 pub fn radios(sections: &Sections, problems: &mut Problems) -> Vec<Radio> {
-    let mut roles: Vec<(&str, RadioRole)> = Vec::new();
+    let mut roles: Vec<(&str, RadioRole, Option<&str>)> = Vec::new();
     for line in sections.first("topology").into_iter().flat_map(|s| s.lines()) {
         let mut fields = line.trim().split(':');
         let role = match fields.next() {
@@ -83,8 +151,9 @@ pub fn radios(sections: &Sections, problems: &mut Problems) -> Vec<Radio> {
             Some("BACKHAUL") => RadioRole::Backhaul,
             _ => RadioRole::Unknown,
         };
-        match fields.nth(2) {
-            Some(name) => roles.extend(radio_name(name).map(|name| (name, role))),
+        let chip = fields.nth(1).and_then(radio_name);
+        match fields.next() {
+            Some(name) => roles.extend(radio_name(name).map(|name| (name, role, chip))),
             None => problems.add("Some of the router's radio roles could not be read."),
         }
     }
@@ -104,10 +173,12 @@ pub fn radios(sections: &Sections, problems: &mut Problems) -> Vec<Radio> {
     let mut radios: Vec<Radio> = Vec::new();
     for name in named.chain(roles.iter().map(|r| r.0)) {
         if radios.len() < MAX_LIST && !radios.iter().any(|r| r.name == name) {
+            let said = roles.iter().find(|r| r.0 == name);
             radios.push(Radio {
                 name: name.to_string(),
-                role: roles.iter().find(|r| r.0 == name).map_or(RadioRole::Unknown, |r| r.1),
+                role: said.map_or(RadioRole::Unknown, |r| r.1),
                 frequency_mhz: frequencies.get(name).copied().flatten(),
+                chip: said.and_then(|r| r.2).map(str::to_string),
             });
         }
     }

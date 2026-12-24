@@ -14,7 +14,9 @@ trap 'rm -rf "$T"' EXIT
 NL='
 '
 TAB='	'
-mkdir -p "$T/bin" "$T/evil" "$T/data" "$T/root/proc" "$T/root/usr/sbin" "$T/root/tmp/netscan" \
+net=$T/root/sys/class/net
+zones=$T/root/sys/class/thermal
+mkdir -p "$net/br-lan" "$net/brwan/brif/eth5" "$zones" "$T/bin" "$T/evil" "$T/data" "$T/root/proc" "$T/root/usr/sbin" "$T/root/tmp/netscan" \
     "$T/root/tmp/soapclient/link_rate" "$T/root/tmp/log/soapclient"
 
 sed -e "s|^ROOT=\$|ROOT='$T/root'|" -e "s|^PATH=/usr/sbin:/usr/bin:/sbin:/bin\$|PATH='$T/bin'|" "$gate" >"$T/gate"
@@ -78,11 +80,33 @@ for mac in 00:00:5e:00:53:21 02:00:5e:00:53:31 02:00:5e:00:53:71 00:00:5e:00:53:
 done
 
 fake "$T/bin/wlanconfig" <<'E'
-[ "$2 $3" = "list sta" ] && cat "$T/data/sta.$1"
+[ "$2 $3" != "list sta" ] || cat "$T/data/sta.$1"
+[ "$2 $3" != "list ap" ] || cat "$T/data/heard.$1"
 E
 fake "$T/bin/apstats" <<'E'
-[ "$1 $2" = "-s -m" ] && cat "$T/data/ap.$(echo "$3" | tr : -)"
+[ "$1 $2" != "-s -m" ] || cat "$T/data/ap.$(echo "$3" | tr : -)"
+[ "$1 $2" != "-r -i" ] || cat "$T/data/air.$3"
 E
+fake "$T/bin/brctl" <<'E'
+[ "$1 $2" = "showmacs br-lan" ] && cat "$T/data/macs"
+E
+# Each chip's radio stats, and the networks heard: those of the Orbi units,
+# which do not count, and others under names that could mislead.
+for chip in wifi1:ath1 wifi0:ath0 wifi2:ath2; do
+    set -- $(section "air ${chip%:*}")
+    printf '%s\n' "Radio Level Stats: SECRET" "Tx Data Packets                 = 99" \
+        "Self BSS chan util              = $1" "OBSS chan util                  = $2" >"$T/data/air.${chip%:*}"
+    {
+        echo "SSID                            BSSID              CHAN RATE  S:N     INT CAPS"
+        echo "SECRET home                     06:00:5e:00:53:02    6  54M  -40:-95  100 EPs  WPS ATH"
+        echo "                                02:00:5e:00:53:14    6  54M  -40:-95  100 EPs"
+        n=$3
+        while [ "$n" -gt 0 ]; do
+            echo "SECRET 12:34 = 00:11:22:33:44:5$n x  0$n:00:5E:00:63:4$n    6  54M  -80:-95  100 EPs  RSN"
+            n=$((n - 1))
+        done
+    } >"$T/data/heard.${chip#*:}"
+done
 fake "$T/bin/iwconfig" <<'E'
 read -r f <"$T/data/radio.$1" || exit 1
 echo "$1      IEEE 802.11axa  ESSID:\"SECRET Frequency:3.999 wifi\"  Nickname:\"SECRET\""
@@ -122,8 +146,39 @@ echo EVIL >>"$T/log"
 E
 done
 
+# The jacks as Linux knows them: eth1 to eth4 at home, eth5 to the internet.
+jacks() {
+    echo Orbipro6 >"$T/root/tmp/orbi_project"
+    echo 00:00:5e:00:53:01 >"$net/br-lan/address"
+    for n in 1 2 3 4 5; do
+        eth=$net/eth$n
+        mkdir -p "$eth/statistics"
+        set -- $(section ports | sed -n "${n}p")
+        [ "$3" = 0 ] && echo 0 >"$eth/carrier" || echo 1 >"$eth/carrier"
+        # Without a cable it names some speed all the same.
+        [ "$3" = 0 ] && echo 10 >"$eth/speed" || echo "$3" >"$eth/speed"
+        echo "$4" >"$eth/statistics/rx_bytes"
+        echo "$5" >"$eth/statistics/tx_bytes"
+        [ "$n" = 5 ] || { mkdir -p "$eth/brport" && echo "0x$n" >"$eth/brport/port_no"; }
+    done
+    {
+        echo "port no	mac addr		is local?	ageing timer"
+        echo "  1	00:00:5e:00:53:01	yes		   0.00"
+        section jacks | awk '{ print "  " $2 - 1 "\t" $1 "\tno\t\t   1.08" }'
+        echo "  8	00:00:5e:00:53:51	no		   0.03"
+    } >"$T/data/macs"
+    n=0
+    for zone in "pa_therm1 506" "tsens_tz_sensor4 61" "tsens_tz_sensor5 $(section heat)" "tsens_tz_sensor6 x"; do
+        mkdir -p "$zones/thermal_zone$n"
+        echo "${zone% *}" >"$zones/thermal_zone$n/type"
+        echo "${zone#* }" >"$zones/thermal_zone$n/temp"
+        n=$((n + 1))
+    done
+}
+
 # The router's files, as the sample poll shows them plus what must stay there.
 normal_router() {
+    jacks
     rm -f "$T/data/satellite"* "$T/data/soap-fails" "$T/data/pong."*
     section sys | sed -n 1p >"$T/root/proc/uptime"
     section sys | sed -n 2p >"$T/root/proc/loadavg"
@@ -193,7 +248,8 @@ test_poll() {
     for secret in SECRET 203.0.113 5EC2 ath0.20 ath7; do
         is "$secret in the poll" "$(grep -c -e "$secret" "$T/out")" 0
     done
-    is "apstats calls" "$(calls apstats | wc -l | tr -d ' ')" 5
+    is "apstats calls" "$(calls 'apstats <-s>' | wc -l | tr -d ' ')" 5
+    is "air calls" "$(calls 'apstats <-r>|wlanconfig <[a-z0-9]*> <list> <ap>' | wc -l | tr -d ' ')" 6
     is "config calls" "$(calls config)" "config <get> <satellite1>${NL}config <get> <satellite2>"
     is "ping calls" "$(calls ping)" "ping <-c1> <-W1> <192.168.50.24>"
     is "poll changes nothing" "$(calls 'soapclient|iwpriv|reboot')" ""
@@ -268,7 +324,24 @@ test_poll_oddities() {
     is "log lines" "$(part satlog | wc -l | tr -d ' ')" 21
     is "oldest log line" "$(part satlog | sed -n 2p | cut -c1-21)" "{2026-01-14 03:15:00}"
 
+    # Another model: Linux's own numbers, and a jack without a link.
+    normal_router
+    echo Orbipro_other >"$T/root/tmp/orbi_project"
+    echo 0 >"$net/eth5/carrier"
+    rm -r "$net/eth4"
+    run poll
+    is "jacks of another model" "$(part ports | cut -d' ' -f1-3 | tr '\n' ,)" "@@ports,1 lan 0,2 lan 1000,3 lan 100,5 wan 0,"
+    rm -r "$net/eth2/carrier" "$net/eth2/statistics" "$zones/thermal_zone2" "$T/data/air.wifi0"
+    echo "SECRET" >"$net/eth3/speed"
+    run poll
+    is "unreadable jacks" "$(part ports | cut -d' ' -f1-4 | tr '\n' ,)" \
+        "@@ports,1 lan 0 0,2 lan 0 0,3 lan 0 4567890,5 wan 0 4712345678,"
+    is "the next hottest place" "$(part heat | tr '\n' ,)" "@@heat,61,"
+    is "air without numbers" "$(part 'air wifi0' | tr '\n' ,)" "@@air wifi0,- - 1,"
+    section "air wifi0" | awk '{ print "Self BSS chan util = " $1; print "OBSS chan util = " $2 }' >"$T/data/air.wifi0"
+
     # The other way to name a link rate file.
+    normal_router
     rm -f "$T/root/tmp/soapclient/link_rate/"*
     printf '00:00:5E:00:53:52 1000 1000 SECRET\nSECRET 1 2\n00:00:5E:00:53:51 100 100' \
         >"$T/root/tmp/soapclient/link_rate/00005E005310"
@@ -286,13 +359,13 @@ test_poll_oddities() {
 test_poll_without_sources() {
     normal_router
     rm -rf "$T/saved" && mkdir "$T/saved"
-    mv "$T/root/proc" "$T/root/tmp" "$T/saved/"
-    for tool in config ip free; do mv "$T/bin/$tool" "$T/saved/"; done
+    mv "$T/root/proc" "$T/root/tmp" "$T/root/sys" "$T/saved/"
+    for tool in config ip free brctl; do mv "$T/bin/$tool" "$T/saved/"; done
     run poll
     is "exit code without sources" "$code" 0
-    is "poll without sources" "$(out | grep . | tr '\n' ,)" "@@phoniquiti 1,@@sys,@@internet,@@topology,@@leases,@@satlog,@@end,"
-    for tool in config ip free; do mv "$T/saved/$tool" "$T/bin/"; done
-    mv "$T/saved/proc" "$T/saved/tmp" "$T/root/"
+    is "poll without sources" "$(out | grep . | tr '\n' ,)" "@@phoniquiti 1,@@sys,@@ports,@@heat,@@internet,@@topology,@@jacks,@@leases,@@satlog,@@end,"
+    for tool in config ip free brctl; do mv "$T/saved/$tool" "$T/bin/"; done
+    mv "$T/saved/proc" "$T/saved/tmp" "$T/saved/sys" "$T/root/"
 
     normal_router
     for tool in iwconfig wlanconfig apstats ping; do mv "$T/bin/$tool" "$T/saved/"; done

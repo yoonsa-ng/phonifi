@@ -1,11 +1,14 @@
 //! The web server: JSON API and the embedded page. `docs/api.md` is the
 //! contract.
 
+mod past;
+
 use crate::config::ServerConfig;
 use crate::control::{self, Controls};
 use crate::extras::{self, Extras};
 use crate::history::History;
 use crate::identify::put_label;
+use crate::internet::{self, InternetWatch};
 use crate::model::*;
 use crate::netguard::{is_proxy_header, Guard};
 use crate::parse::text;
@@ -47,6 +50,7 @@ pub struct AppState {
     pub store: Arc<Store>,
     pub server: Arc<ServerConfig>,
     pub speed: Arc<SpeedTests>,
+    pub internet: Arc<InternetWatch>,
     pub controls: Arc<Controls>,
     pub extras: Arc<Extras>,
 }
@@ -64,7 +68,9 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         .route("/api/events", get(events))
         .route("/api/devices/{mac}/acknowledge", post(acknowledge))
         .route("/api/devices/{mac}/label", post(label))
+        .merge(past::routes())
         .merge(speedtest::routes())
+        .merge(internet::routes())
         .merge(control::routes())
         .merge(score::routes())
         .merge(extras::routes())
@@ -252,6 +258,7 @@ async fn current_state(State(s): State<AppState>) -> Json<Snapshot> {
 pub(crate) fn snapshot(s: &AppState) -> Snapshot {
     let mut snapshot = Snapshot::clone(&s.live.borrow());
     refresh(&mut snapshot.freshness, now());
+    snapshot.internet = s.internet.view(now());
     // The poller does the same, but a new name should not wait for it.
     let labels = s.store.labels();
     for c in &mut snapshot.clients {
@@ -290,8 +297,12 @@ async fn outages(State(s): State<AppState>, params: Params) -> Answer {
 }
 
 async fn events(State(s): State<AppState>, params: Params) -> Answer {
-    let limit = number(&readable(params)?, "limit", 100, 1..=500)?;
-    let list = history(&s, move |store| store.events(limit as u32)).await?;
+    let q = readable(params)?;
+    let limit = number(&q, "limit", 100, 1..=2000)?;
+    let from = number(&q, "from", 0, 0..=Ts::MAX)?;
+    let to = number(&q, "to", Ts::MAX, 0..=Ts::MAX)?;
+    let mac = q.get("mac").map(|m| mac(m)).transpose()?;
+    let list = history(&s, move |store| store.events(from, to, mac.as_ref(), limit as u32)).await?;
     Ok(Json(json!({"events": list})))
 }
 
@@ -379,20 +390,18 @@ pub(crate) async fn history<T: Send + 'static>(
 /// Minutes, oldest first, to at most `MAX_POINTS` points of `step_s` seconds
 /// each, starting at whole multiples of the step.
 fn merge(minutes: Vec<BackhaulMinute>) -> (i64, Vec<BackhaulMinute>) {
-    if minutes.len() <= MAX_POINTS {
-        return (60, minutes);
+    let step = step_for(&minutes, 60, |m| m.ts);
+    if step == 60 {
+        return (step, minutes);
     }
-    let (first, last) = (minutes[0].ts, minutes[minutes.len() - 1].ts);
-    let fits = |step: &i64| last.div_euclid(*step) - first.div_euclid(*step) < MAX_POINTS as i64;
-    let step = STEPS_MIN.iter().map(|m| m * 60).find(fits).unwrap_or(3600);
     let points = minutes.chunk_by(|a, b| a.ts.div_euclid(step) == b.ts.div_euclid(step)).map(|group| BackhaulMinute {
         ts: group[0].ts.div_euclid(step) * step,
         satellite: group[0].satellite,
         state: group.iter().map(|m| m.state).max_by_key(|s| badness(*s)).unwrap_or(SatState::Unknown),
-        tx_mbps: blend(group, |m| m.tx_mbps),
-        rx_mbps: blend(group, |m| m.rx_mbps),
-        rssi_dbm: blend(group, |m| m.rssi_dbm),
-        snr_db: blend(group, |m| m.snr_db),
+        tx_mbps: blend(group.iter().map(|m| (m.tx_mbps, m.samples))),
+        rx_mbps: blend(group.iter().map(|m| (m.rx_mbps, m.samples))),
+        rssi_dbm: blend(group.iter().map(|m| (m.rssi_dbm, m.samples))),
+        snr_db: blend(group.iter().map(|m| (m.snr_db, m.samples))),
         samples: group.iter().fold(0, |n, m| n.saturating_add(m.samples)),
     });
     (step, points.collect())
@@ -408,10 +417,22 @@ fn badness(s: SatState) -> u8 {
     }
 }
 
-fn blend(group: &[BackhaulMinute], pick: fn(&BackhaulMinute) -> Option<MinAvgMax>) -> Option<MinAvgMax> {
+/// How many seconds a point has to cover so that there are no more than
+/// `MAX_POINTS`: `base`, as recorded, or a multiple of it.
+pub(crate) fn step_for<T>(rows: &[T], base: i64, ts: fn(&T) -> Ts) -> i64 {
+    let (Some(first), Some(last)) = (rows.first().map(ts), rows.last().map(ts)) else { return base };
+    if rows.len() <= MAX_POINTS {
+        return base;
+    }
+    let fits = |step: &i64| step % base == 0 && last.div_euclid(*step) - first.div_euclid(*step) < MAX_POINTS as i64;
+    STEPS_MIN.iter().map(|m| m * 60).find(fits).unwrap_or(3600)
+}
+
+/// One range out of many, each with the number of readings behind it.
+pub(crate) fn blend(values: impl Iterator<Item = (Option<MinAvgMax>, u32)>) -> Option<MinAvgMax> {
     let mut all: Option<MinAvgMax> = None;
     let (mut sum, mut weight) = (0.0, 0.0);
-    for (v, samples) in group.iter().filter_map(|m| Some((pick(m)?, m.samples))) {
+    for (v, samples) in values.filter_map(|(v, n)| Some((v?, n))) {
         let n = f64::from(samples.max(1));
         sum += f64::from(v.avg) * n;
         weight += n;

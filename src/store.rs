@@ -17,12 +17,16 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0001_initial.sql"),
     include_str!("../migrations/0002_speed_and_actions.sql"),
     include_str!("../migrations/0003_labels.sql"),
+    include_str!("../migrations/0004_internet_router_devices.sql"),
 ];
 
 /// Devices first seen this soon after the first ones are known, not new.
 const SETTLING_S: i64 = 86_400;
 /// How far `last_seen` may lag, to spare the card.
 const LAST_SEEN_EVERY_S: u64 = 600;
+/// After this long without Phoniquiti, nobody knows whether a device stayed.
+/// `last_seen` lags, so that is added.
+const AWAY_S: i64 = 900 + LAST_SEEN_EVERY_S as i64;
 /// Rows deleted in one go, so nobody waits long for the lock.
 const PRUNE_BATCH: i64 = 500;
 
@@ -93,11 +97,16 @@ impl Store {
         Ok(out)
     }
 
-    /// Newest first.
-    pub fn events(&self, limit: u32) -> anyhow::Result<Vec<Event>> {
+    /// With `from <= at < to`, newest first. `mac`: only those of one device
+    /// or satellite.
+    pub fn events(&self, from: Ts, to: Ts, mac: Option<&Mac>, limit: u32) -> anyhow::Result<Vec<Event>> {
         let conn = self.conn();
-        let mut q = conn.prepare_cached("SELECT at, kind, mac, text FROM events ORDER BY at DESC, id DESC LIMIT ?1")?;
-        let mut rows = q.query([limit])?;
+        let mut q = conn.prepare_cached(&format!(
+            "SELECT at, kind, mac, text FROM events WHERE at >= ?1 AND at < ?2 {}
+             ORDER BY at DESC, id DESC LIMIT ?3",
+            if mac.is_some() { "AND mac = ?4" } else { "AND ?4 IS NULL" }
+        ))?;
+        let mut rows = q.query(params![from, to, limit, mac.map(|m| m.to_string())])?;
         let mut out = vec![];
         while let Some(r) = rows.next()? {
             let mac: Option<String> = r.get(2)?;
@@ -106,6 +115,128 @@ impl Store {
                 kind: from_text(r.get(1)?)?,
                 mac: mac.map(|m| m.parse()).transpose()?,
                 text: r.get(3)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Minutes of internet checks with `from <= ts < to`, oldest first.
+    pub fn internet_minutes(&self, from: Ts, to: Ts) -> anyhow::Result<Vec<InternetMinute>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached(
+            "SELECT ts, tries, failed, ms_min, ms_avg, ms_max FROM internet_minutes
+             WHERE ts >= ?1 AND ts < ?2 ORDER BY ts",
+        )?;
+        let rows = q.query_map([from, to], |r| {
+            Ok(InternetMinute { ts: r.get(0)?, tries: r.get(1)?, failed: r.get(2)?, ms: min_avg_max(r, 3)? })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Times without internet that were still going at or after `from`,
+    /// newest first.
+    pub fn internet_outages(&self, from: Ts) -> anyhow::Result<Vec<InternetOutage>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached(
+            "SELECT id, started_at, ended_at, fault FROM internet_outages
+             WHERE ended_at IS NULL OR ended_at >= ?1 ORDER BY started_at DESC, id DESC",
+        )?;
+        let mut rows = q.query([from])?;
+        let mut out = vec![];
+        while let Some(r) = rows.next()? {
+            let fault = from_text(r.get(3)?)?;
+            out.push(InternetOutage { id: r.get(0)?, started_at: r.get(1)?, ended_at: r.get(2)?, fault });
+        }
+        Ok(out)
+    }
+
+    /// The router's minutes with `from <= ts < to`, oldest first, without
+    /// what `air_minutes` returns.
+    pub fn router_minutes(&self, from: Ts, to: Ts) -> anyhow::Result<Vec<RouterMinute>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached(
+            "SELECT ts, down_min, down_avg, down_max, up_min, up_avg, up_max, temperature FROM router_minutes
+             WHERE ts >= ?1 AND ts < ?2 ORDER BY ts",
+        )?;
+        let rows = q.query_map([from, to], |r| {
+            Ok(RouterMinute {
+                ts: r.get(0)?,
+                down: min_avg_max(r, 1)?,
+                up: min_avg_max(r, 4)?,
+                temperature_c: r.get(7)?,
+                air: vec![],
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// How busy the air was, with `from <= ts < to`, oldest first.
+    pub fn air_minutes(&self, from: Ts, to: Ts) -> anyhow::Result<Vec<(Ts, AirMinute)>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached(
+            "SELECT ts, chip, own_min, own_avg, own_max, others_min, others_avg, others_max FROM air_minutes
+             WHERE ts >= ?1 AND ts < ?2 ORDER BY ts, chip",
+        )?;
+        let rows = q.query_map([from, to], |r| {
+            let range =
+                |i| Ok::<_, rusqlite::Error>(MinAvgMax { min: r.get(i)?, avg: r.get(i + 1)?, max: r.get(i + 2)? });
+            Ok((r.get(0)?, AirMinute { chip: r.get(1)?, own: range(2)?, others: range(5)? }))
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The five-minute slots of one device, or of all, with `from <= ts < to`,
+    /// oldest first.
+    pub fn device_slots(&self, mac: Option<&Mac>, from: Ts, to: Ts) -> anyhow::Result<Vec<DeviceSlot>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached(&format!(
+            "SELECT ts, mac, satellite, signal_min, signal_avg, signal_max, tx_bytes, rx_bytes FROM device_slots
+             WHERE ts >= ?1 AND ts < ?2 {} ORDER BY ts, mac",
+            if mac.is_some() { "AND mac = ?3" } else { "AND ?3 IS NULL" }
+        ))?;
+        let mut rows = q.query(params![from, to, mac.map(|m| m.to_string())])?;
+        let mut out = vec![];
+        while let Some(r) = rows.next()? {
+            let bytes = |i| Ok::<_, rusqlite::Error>(r.get::<_, Option<i64>>(i)?.and_then(|n| u64::try_from(n).ok()));
+            out.push(DeviceSlot {
+                ts: r.get(0)?,
+                mac: r.get::<_, String>(1)?.parse()?,
+                satellite: r.get::<_, Option<String>>(2)?.map(|m| m.parse()).transpose()?,
+                signal: min_avg_max(r, 3)?,
+                tx_bytes: bytes(6)?,
+                rx_bytes: bytes(7)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The slots with `from <= ts < to` in which any device was seen, oldest
+    /// first. In the others nobody was watching.
+    pub fn watched_slots(&self, from: Ts, to: Ts) -> anyhow::Result<Vec<Ts>> {
+        let conn = self.conn();
+        let mut q =
+            conn.prepare_cached("SELECT DISTINCT ts FROM device_slots WHERE ts >= ?1 AND ts < ?2 ORDER BY ts")?;
+        let rows = q.query_map([from, to], |r| r.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Every device seen at or after `from`, the one seen last first.
+    pub fn devices(&self, from: Ts) -> anyhow::Result<Vec<KnownDevice>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached(
+            "SELECT d.mac, coalesce(l.name, d.name), coalesce(l.kind, d.kind), d.first_seen, d.last_seen
+             FROM devices d LEFT JOIN labels l ON l.mac = d.mac WHERE d.last_seen >= ?1 ORDER BY d.last_seen DESC, d.mac",
+        )?;
+        let mut rows = q.query([from])?;
+        let mut out = vec![];
+        while let Some(r) = rows.next()? {
+            out.push(KnownDevice {
+                mac: r.get::<_, String>(0)?.parse()?,
+                name: r.get(1)?,
+                // A type from a later version is no reason to show nothing.
+                kind: r.get::<_, Option<String>>(2)?.and_then(|k| from_text(k).ok()),
+                first_seen: r.get(3)?,
+                last_seen: r.get(4)?,
             });
         }
         Ok(out)
@@ -394,6 +525,135 @@ impl History for Store {
         Ok(out)
     }
 
+    fn remember_names(&self, named: &[(Mac, String, Option<Kind>)]) -> anyhow::Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        {
+            let mut q = tx.prepare_cached(
+                "UPDATE devices SET name = ?2, kind = ?3 WHERE mac = ?1 AND (name IS NOT ?2 OR kind IS NOT ?3)",
+            )?;
+            for (mac, name, kind) in named {
+                q.execute(params![mac.to_string(), name, kind.as_ref().map(to_text).transpose()?])?;
+            }
+        }
+        Ok(tx.commit()?)
+    }
+
+    fn save_here(&self, news: &[(Mac, Option<Here>)]) -> anyhow::Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        {
+            let mut q = tx.prepare_cached("UPDATE devices SET here_since = ?2, here_witnessed = ?3 WHERE mac = ?1")?;
+            for (mac, here) in news {
+                q.execute(params![mac.to_string(), here.map(|h| h.since), here.is_some_and(|h| h.witnessed)])?;
+            }
+        }
+        Ok(tx.commit()?)
+    }
+
+    fn here(&self, now: Ts) -> anyhow::Result<HashMap<Mac, Here>> {
+        let conn = self.conn();
+        let mut q = conn.prepare(
+            "SELECT mac, here_since, here_witnessed FROM devices
+             WHERE here_since <= ?1 AND last_seen BETWEEN ?1 - ?2 AND ?1 + 60",
+        )?;
+        let mut rows = q.query([now, AWAY_S])?;
+        let mut out = HashMap::new();
+        while let Some(r) = rows.next()? {
+            out.insert(r.get::<_, String>(0)?.parse()?, Here { since: r.get(1)?, witnessed: r.get(2)? });
+        }
+        Ok(out)
+    }
+
+    fn record_router_minute(&self, m: &RouterMinute) -> anyhow::Result<()> {
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        if m.down.is_some() || m.up.is_some() || m.temperature_c.is_some() {
+            let [down, up] = [m.down, m.up].map(|v| (v.map(|v| v.min), v.map(|v| v.avg), v.map(|v| v.max)));
+            tx.prepare_cached(
+                "INSERT OR REPLACE INTO router_minutes
+                     (ts, down_min, down_avg, down_max, up_min, up_avg, up_max, temperature)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?
+            .execute(params![m.ts, down.0, down.1, down.2, up.0, up.1, up.2, m.temperature_c])?;
+        }
+        for a in &m.air {
+            tx.prepare_cached(
+                "INSERT OR REPLACE INTO air_minutes
+                     (ts, chip, own_min, own_avg, own_max, others_min, others_avg, others_max)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?
+            .execute(params![
+                m.ts,
+                a.chip,
+                a.own.min,
+                a.own.avg,
+                a.own.max,
+                a.others.min,
+                a.others.avg,
+                a.others.max
+            ])?;
+        }
+        Ok(tx.commit()?)
+    }
+
+    fn record_device_slots(&self, slots: &[DeviceSlot]) -> anyhow::Result<()> {
+        let mut conn = self.conn();
+        // One round of writing for all devices.
+        let tx = conn.transaction()?;
+        {
+            let mut q = tx.prepare_cached(
+                "INSERT OR REPLACE INTO device_slots
+                     (ts, mac, satellite, signal_min, signal_avg, signal_max, tx_bytes, rx_bytes)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+            )?;
+            let bytes = |n: Option<u64>| n.map(|n| i64::try_from(n).unwrap_or(i64::MAX));
+            for s in slots {
+                q.execute(params![
+                    s.ts,
+                    s.mac.to_string(),
+                    s.satellite.map(|m| m.to_string()),
+                    s.signal.map(|v| v.min),
+                    s.signal.map(|v| v.avg),
+                    s.signal.map(|v| v.max),
+                    bytes(s.tx_bytes),
+                    bytes(s.rx_bytes)
+                ])?;
+            }
+        }
+        Ok(tx.commit()?)
+    }
+
+    fn record_internet_minute(&self, m: &InternetMinute) -> anyhow::Result<()> {
+        self.conn()
+            .prepare_cached(
+                "INSERT OR REPLACE INTO internet_minutes (ts, tries, failed, ms_min, ms_avg, ms_max)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            )?
+            .execute(params![m.ts, m.tries, m.failed, m.ms.map(|v| v.min), m.ms.map(|v| v.avg), m.ms.map(|v| v.max)])?;
+        Ok(())
+    }
+
+    fn save_internet_outage(&self, o: &InternetOutage) -> anyhow::Result<i64> {
+        let conn = self.conn();
+        let fault = to_text(&o.fault)?;
+        if o.id == 0 {
+            conn.execute(
+                "INSERT INTO internet_outages (started_at, ended_at, fault) VALUES (?1, ?2, ?3)",
+                params![o.started_at, o.ended_at, fault],
+            )?;
+            return Ok(conn.last_insert_rowid());
+        }
+        let n = conn.execute(
+            "UPDATE internet_outages SET started_at = ?2, ended_at = ?3, fault = ?4 WHERE id = ?1",
+            params![o.id, o.started_at, o.ended_at, fault],
+        )?;
+        if n == 0 {
+            bail!("no internet outage {}", o.id);
+        }
+        Ok(o.id)
+    }
+
     fn labels(&self) -> Arc<HashMap<Mac, Label>> {
         self.labels.lock().unwrap_or_else(PoisonError::into_inner).clone()
     }
@@ -424,6 +684,24 @@ impl History for Store {
         }
         self.delete_all(
             "DELETE FROM speed_tests WHERE id IN (SELECT id FROM speed_tests WHERE at < ?2 LIMIT ?1)",
+            &[&cut],
+        )?;
+        for table in ["internet_minutes", "router_minutes"] {
+            self.delete_all(
+                &format!("DELETE FROM {table} WHERE ts IN (SELECT ts FROM {table} WHERE ts < ?2 LIMIT ?1)"),
+                &[&cut],
+            )?;
+        }
+        for (table, what) in [("air_minutes", "chip"), ("device_slots", "mac")] {
+            self.delete_all(
+                &format!(
+                    "DELETE FROM {table} WHERE (ts, {what}) IN (SELECT ts, {what} FROM {table} WHERE ts < ?2 LIMIT ?1)"
+                ),
+                &[&cut],
+            )?;
+        }
+        self.delete_all(
+            "DELETE FROM internet_outages WHERE id IN (SELECT id FROM internet_outages WHERE ended_at < ?2 LIMIT ?1)",
             &[&cut],
         )?;
         self.delete_all("DELETE FROM events WHERE id IN (SELECT id FROM events WHERE at < ?2 LIMIT ?1)", &[&cut])?;

@@ -12,6 +12,7 @@ use phoniquiti::control::{Commander, Controls, NotDone, Order, Sending};
 use phoniquiti::demo::{DemoSource, Scene};
 use phoniquiti::extras::Extras;
 use phoniquiti::history::History;
+use phoniquiti::internet::InternetWatch;
 use phoniquiti::model::*;
 use phoniquiti::poll::Engine;
 use phoniquiti::speedtest::SpeedTests;
@@ -80,6 +81,7 @@ fn snapshot(upstairs: SatState) -> Snapshot {
             problems: vec![],
         },
         router: RouterView { reachable: true, uptime_s: Some(400_000), ..Default::default() },
+        internet: None,
         satellites: vec![satellite(UPSTAIRS, "Upstairs", upstairs), satellite(GARAGE, "Garage", SatState::Up)],
         clients: vec![
             client(TV, "Living room TV", Link::Wifi, None),
@@ -130,6 +132,7 @@ fn net_with(config: ControlsConfig, store: Store, snapshot: Snapshot) -> Net {
 
 fn app(config: ControlsConfig, store: &Arc<Store>, fake: &Arc<Fake>, live: watch::Receiver<Arc<Snapshot>>) -> Router {
     let speed = SpeedTests::start(None, store.clone(), live.clone(), false);
+    let internet = InternetWatch::start(None, store.clone(), live.clone(), None);
     let controls = Controls::start(config, fake.clone(), store.clone(), live.clone());
     let server = Arc::new(ServerConfig::default());
     router(AppState {
@@ -138,6 +141,7 @@ fn app(config: ControlsConfig, store: &Arc<Store>, fake: &Arc<Fake>, live: watch
         server,
         speed,
         controls,
+        internet,
         extras: Extras::new(Default::default(), Path::new(""), true),
     })
     .unwrap()
@@ -434,6 +438,9 @@ async fn disconnecting_a_device() {
     let a = n.ended(id).await;
     assert_eq!((a.outcome, a.detail, a.walk_saved), (ActionOutcome::Done, None, false));
     assert_eq!(n.list().await["counts"]["disconnects"], 1);
+    let events = n.store.events(0, i64::MAX, None, 9).unwrap();
+    assert_eq!((events.len(), events[0].kind, events[0].mac), (1, EventKind::Action, Some(mac(TV))));
+    assert!(events[0].text.starts_with("Somebody disconnected "), "{events:?}");
 }
 
 #[tokio::test]
@@ -468,6 +475,8 @@ async fn a_refusal_reaches_the_owner_and_may_be_tried_again() {
         let again = n.ended(n.pressed(what, target).await).await;
         assert_eq!(again.outcome, ActionOutcome::Failed);
     }
+    // Nothing happened, so there is nothing to tell.
+    assert_eq!(n.store.events(0, i64::MAX, None, 9).unwrap(), []);
 }
 
 #[tokio::test]

@@ -17,6 +17,7 @@ pub mod fetch;
 pub mod health;
 pub mod history;
 pub mod identify;
+pub mod internet;
 pub mod model;
 pub mod netguard;
 pub mod parse;

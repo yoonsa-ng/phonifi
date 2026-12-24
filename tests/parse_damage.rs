@@ -97,6 +97,11 @@ fn each_section_can_be_missing() {
     check("phoniquiti", full.clone());
     check("sys", RouterPoll { system: SystemInfo::default(), problems: problem(NO_SYSTEM), ..full.clone() });
     check("internet", RouterPoll { internet: None, ..full.clone() });
+    // A router script from before 0.0.0.6 has none of these.
+    check("ports", RouterPoll { ports: vec![], ..full.clone() });
+    check("jacks", RouterPoll { jacks: vec![], ..full.clone() });
+    check("air", RouterPoll { air: vec![], ..full.clone() });
+    check("heat", RouterPoll { system: SystemInfo { temperature_c: None, ..full.system.clone() }, ..full.clone() });
     check("sta", RouterPoll { stations: vec![], problems: problem(NO_LISTS), ..full.clone() });
     check("satellite", RouterPoll { satellites: vec![], ..full.clone() });
     check("satdevices", RouterPoll { satellite_clients: vec![], ..full.clone() });
@@ -106,7 +111,7 @@ fn each_section_can_be_missing() {
     check("end", RouterPoll { complete: false, problems: problem(CUT_OFF), ..full.clone() });
 
     let mut p = full.clone();
-    p.radios.iter_mut().for_each(|r| r.role = RadioRole::Unknown);
+    p.radios.iter_mut().for_each(|r| (r.role, r.chip) = (RadioRole::Unknown, None));
     p.problems = problem("The roles of the router's radios are missing, so satellites cannot be told from devices.");
     check("topology", p);
 

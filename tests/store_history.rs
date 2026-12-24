@@ -57,7 +57,7 @@ impl Look for Store {
         self.minutes(&mac(sat), 0, i64::MAX).unwrap()
     }
     fn all_events(&self) -> Vec<Event> {
-        self.events(500).unwrap()
+        self.events(0, i64::MAX, None, 500).unwrap()
     }
     fn all_outages(&self) -> Vec<Outage> {
         self.outages(0).unwrap()
@@ -214,7 +214,10 @@ fn queries_take_their_limits_literally() {
     }
     let got = s.minutes(&mac(0x10), T0 + 60, T0 + 240).unwrap();
     assert_eq!(got.iter().map(|m| (m.ts - T0) / 60).collect::<Vec<_>>(), [1, 2, 3]);
-    assert_eq!(s.events(3).unwrap().iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), ["9", "8", "7"]);
+    assert_eq!(
+        s.events(0, i64::MAX, None, 3).unwrap().iter().map(|e| e.text.as_str()).collect::<Vec<_>>(),
+        ["9", "8", "7"]
+    );
 
     let ended = s.save_outage(&outage(0x10, T0, Some(T0 + 100))).unwrap();
     let open = s.save_outage(&outage(0x11, T0 - 50, None)).unwrap();
@@ -350,4 +353,53 @@ fn labels_are_kept() {
     assert_eq!(before.len(), 1);
     drop(s);
     assert_eq!(Store::open(&path).unwrap().labels(), before);
+}
+
+#[test]
+fn what_0_0_0_6_added() {
+    let (_dir, path) = place();
+    let v = |n: f32| Some(MinAvgMax { min: n, avg: n + 1.0, max: n + 2.0 });
+    let air = AirMinute { chip: "wifi1".into(), own: v(5.0).unwrap(), others: v(30.0).unwrap() };
+    let router = RouterMinute { ts: T0, down: v(9.0), up: None, temperature_c: Some(61.5), air: vec![air.clone()] };
+    let internet = InternetMinute { ts: T0, tries: 6, failed: 1, ms: v(9.0) };
+    let slot = |ts, n, satellite| DeviceSlot {
+        ts,
+        mac: mac(n),
+        satellite,
+        signal: v(-50.0),
+        tx_bytes: Some(1 << 40),
+        rx_bytes: None,
+    };
+    let slots = [slot(T0, 0x21, None), slot(T0, 0x22, Some(mac(0x10))), slot(T0 + 300, 0x21, None)];
+    {
+        let s = Store::open(&path).unwrap();
+        s.record_router_minute(&router).unwrap();
+        s.record_internet_minute(&internet).unwrap();
+        s.record_device_slots(&slots).unwrap();
+        s.note_devices(T0, &[mac(0x21), mac(0x22)]).unwrap();
+        s.remember_names(&[(mac(0x21), "Blue phone".into(), Some(Kind::Phone))]).unwrap();
+        s.record_event(&event(T0, "about 21")).unwrap();
+        s.record_event(&Event { mac: None, ..event(T0 + 1, "about nobody") }).unwrap();
+    }
+    let s = Store::open(&path).unwrap();
+    assert_eq!(s.router_minutes(T0, T0 + 60).unwrap(), [RouterMinute { air: vec![], ..router }]);
+    assert_eq!(s.router_minutes(T0 + 1, T0 + 60).unwrap(), []);
+    assert_eq!(s.air_minutes(T0, T0 + 60).unwrap(), [(T0, air)]);
+    assert_eq!(s.internet_minutes(T0, T0 + 60).unwrap(), [internet]);
+    assert_eq!(s.device_slots(None, T0, T0 + 600).unwrap(), slots);
+    assert_eq!(s.device_slots(Some(&mac(0x21)), T0, T0 + 300).unwrap(), slots[..1]);
+    assert_eq!(s.watched_slots(T0, T0 + 600).unwrap(), [T0, T0 + 300]);
+    let known = s.devices(T0).unwrap();
+    let blue = known.iter().find(|d| d.mac == mac(0x21)).unwrap();
+    assert_eq!((blue.name.as_deref(), blue.kind, blue.first_seen), (Some("Blue phone"), Some(Kind::Phone), T0));
+    assert_eq!((known.len(), s.devices(T0 + 1).unwrap().len()), (2, 0));
+    let texts =
+        |mac: Option<&Mac>| s.events(0, i64::MAX, mac, 9).unwrap().into_iter().map(|e| e.text).collect::<Vec<_>>();
+    assert_eq!((texts(Some(&mac(0x21))), texts(None).len()), (vec!["about 21".to_string()], 2));
+
+    let id = s.save_internet_outage(&InternetOutage { id: 0, started_at: T0, ended_at: None, fault: Fault::Provider });
+    let o = InternetOutage { id: id.unwrap(), started_at: T0, ended_at: Some(T0 + 90), fault: Fault::Router };
+    s.save_internet_outage(&o).unwrap();
+    assert_eq!(s.internet_outages(T0 + 60).unwrap(), [o]);
+    assert_eq!(s.internet_outages(T0 + 91).unwrap(), []);
 }

@@ -6,6 +6,7 @@ mod watch;
 
 use crate::api::{self, Answer, AppState, Params, Refusal};
 use crate::config::ControlsConfig;
+use crate::history::History;
 use crate::model::*;
 use crate::store::Store;
 use axum::body::Bytes;
@@ -193,6 +194,9 @@ impl Controls {
         }
         let is_reboot = !matches!(order, Order::Disconnect(_));
         let taken = answer.is_ok();
+        if !matches!(answer, Err(NotDone::Refused(_))) {
+            self.tell(&action).await;
+        }
         match answer {
             Err(NotDone::Refused(why)) => self.finish(action, ActionOutcome::Failed, Some(why), false).await,
             Ok(()) if !is_reboot => self.finish(action, ActionOutcome::Done, None, false).await,
@@ -249,6 +253,21 @@ impl Controls {
                 lately.reboots.insert(unit, action);
             }
             _ => {}
+        }
+    }
+
+    /// Puts it among the other events. What came of it shows there anyway.
+    async fn tell(&self, action: &Action) {
+        let text = match action.kind {
+            ActionKind::Disconnect => format!("Somebody disconnected {} on this page", action.name),
+            ActionKind::RebootSatellite => format!("Somebody pressed reboot for {} on this page", action.name),
+            ActionKind::RebootRouter => "Somebody pressed reboot for the router on this page".into(),
+        };
+        let event = Event { at: action.at, kind: EventKind::Action, mac: action.mac, text };
+        let store = self.store.clone();
+        let saved = tokio::task::spawn_blocking(move || store.record_event(&event)).await;
+        if let Err(e) = saved.map_err(anyhow::Error::from).and_then(|r| r) {
+            tracing::warn!("could not save an event: {e:#}");
         }
     }
 

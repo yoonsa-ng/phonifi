@@ -22,7 +22,8 @@ fn the_satellite_is_gone() {
         ping_ms: None,
     };
     assert_eq!(p.satellites, [expected]);
-    let backhaul = Radio { name: "ath2".into(), role: RadioRole::Backhaul, frequency_mhz: None };
+    let backhaul =
+        Radio { name: "ath2".into(), role: RadioRole::Backhaul, frequency_mhz: None, chip: Some("wifi2".into()) };
     assert_eq!(p.radios[1], backhaul);
     assert!(p.stations.iter().all(|s| s.radio == "ath0"));
     assert_eq!(p.satellite_clients, []);

@@ -23,6 +23,42 @@ pub trait History: Send + Sync {
     /// new until acknowledged. Returns what is known about each.
     fn note_devices(&self, now: Ts, present: &[Mac]) -> anyhow::Result<HashMap<Mac, DeviceMemory>>;
 
+    /// What Phoniquiti itself calls these devices, for when they are away.
+    fn remember_names(&self, _named: &[(Mac, String, Option<Kind>)]) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    /// Since when devices have been here, or `None` for those that left.
+    fn save_here(&self, _news: &[(Mac, Option<Here>)]) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    /// What `save_here` was told, unless Phoniquiti was off for so long that
+    /// it means nothing any more.
+    fn here(&self, _now: Ts) -> anyhow::Result<HashMap<Mac, Here>> {
+        Ok(HashMap::new())
+    }
+
+    /// Add or replace one minute of the router.
+    fn record_router_minute(&self, _m: &RouterMinute) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    /// Add or replace five minutes of each of these devices.
+    fn record_device_slots(&self, _slots: &[DeviceSlot]) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    /// Add or replace one minute of internet checks.
+    fn record_internet_minute(&self, _m: &InternetMinute) -> anyhow::Result<()> {
+        Ok(())
+    }
+
+    /// As `save_outage`.
+    fn save_internet_outage(&self, o: &InternetOutage) -> anyhow::Result<i64> {
+        Ok(o.id.max(1))
+    }
+
     /// The owner's own names and types for devices. Asked with every poll.
     fn labels(&self) -> Arc<HashMap<Mac, Label>> {
         Arc::default()
@@ -51,6 +87,10 @@ pub struct Memory {
     pub events: Vec<Event>,
     pub devices: HashMap<Mac, DeviceMemory>,
     pub started: Option<Ts>,
+    pub names: HashMap<Mac, (String, Option<Kind>)>,
+    pub here: HashMap<Mac, Here>,
+    pub router: Vec<RouterMinute>,
+    pub slots: Vec<DeviceSlot>,
 }
 
 impl History for MemoryHistory {
@@ -88,6 +128,31 @@ impl History for MemoryHistory {
             out.insert(*m, d);
         }
         Ok(out)
+    }
+    fn remember_names(&self, named: &[(Mac, String, Option<Kind>)]) -> anyhow::Result<()> {
+        self.inner.lock().unwrap().names.extend(named.iter().map(|(mac, name, kind)| (*mac, (name.clone(), *kind))));
+        Ok(())
+    }
+    fn save_here(&self, news: &[(Mac, Option<Here>)]) -> anyhow::Result<()> {
+        let mut i = self.inner.lock().unwrap();
+        for (mac, here) in news {
+            match here {
+                Some(here) => i.here.insert(*mac, *here),
+                None => i.here.remove(mac),
+            };
+        }
+        Ok(())
+    }
+    fn here(&self, _now: Ts) -> anyhow::Result<HashMap<Mac, Here>> {
+        Ok(self.inner.lock().unwrap().here.clone())
+    }
+    fn record_router_minute(&self, m: &RouterMinute) -> anyhow::Result<()> {
+        self.inner.lock().unwrap().router.push(m.clone());
+        Ok(())
+    }
+    fn record_device_slots(&self, slots: &[DeviceSlot]) -> anyhow::Result<()> {
+        self.inner.lock().unwrap().slots.extend_from_slice(slots);
+        Ok(())
     }
     fn prune(&self, now: Ts, days: u32) -> anyhow::Result<()> {
         let cut = now - i64::from(days) * 86_400;

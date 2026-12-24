@@ -58,6 +58,7 @@ fn picture(state: SatState, age_s: i64) -> Snapshot {
             problems: vec![],
         },
         router: RouterView::default(),
+        internet: None,
         satellites: vec![satellite(0x10, "Upstairs", state, 1921), satellite(0x20, "Garage", SatState::Up, 1200)],
         clients: vec![],
     }

@@ -53,6 +53,9 @@ struct Read {
     /// Name, interface and unit.
     devices: BTreeMap<String, (String, String, String)>,
     leases: BTreeMap<String, String>,
+    /// By jack: speed, bytes in and out.
+    ports: BTreeMap<u8, (u32, u64, u64)>,
+    jacks: BTreeMap<String, u8>,
     log: Vec<String>,
 }
 
@@ -91,6 +94,27 @@ fn read(bytes: &[u8]) -> Read {
                 let mem = body[3].strip_prefix("Mem:").unwrap().split_ascii_whitespace();
                 let mem: Vec<u64> = mem.map(number).collect();
                 assert!(mem.len() == 6 && mem[0] == mem[1] + mem[2]);
+            }
+            ("ports", []) => {
+                let ports = body.iter().map(|l| {
+                    let f: Vec<&str> = l.split(' ').collect();
+                    assert!(f.len() == 5 && (f[1] == "wan") == (f[0] == "1"), "{l}");
+                    (number(f[0]), (number(f[2]), number(f[3]), number(f[4])))
+                });
+                out.ports = ports.collect();
+                assert_eq!(out.ports.len(), 5);
+            }
+            ("heat", []) => assert!(body.len() == 1 && (50.0..80.0).contains(&number::<f64>(body[0]))),
+            ("air", [chip]) => {
+                let f: Vec<f64> = body[0].split(' ').map(number).collect();
+                assert!(body.len() == 1 && f.len() == 3 && f[0] > 0.0 && f[1] >= 0.0 && f[0] + f[1] < 100.0, "{chip}");
+            }
+            ("jacks", []) => {
+                for l in body {
+                    let (mac, jack) = l.split_once(' ').unwrap();
+                    assert!(out.ports[&number(jack)].0 > 0, "{l}");
+                    assert!(out.jacks.insert(mac.into(), number(jack)).is_none());
+                }
             }
             ("internet", []) => assert_eq!(body, ["1"]),
             ("topology", []) => {
@@ -288,10 +312,11 @@ fn every_poll_has_the_routers_layout_and_the_right_moment() {
         let now = START + t;
 
         // Sections and their order.
-        let mut want = vec!["phoniquiti", "sys", "internet", "topology"];
+        let mut want = vec!["phoniquiti", "sys", "ports", "heat", "internet", "topology"];
         r.radios.iter().for_each(|_| want.extend(["radio", "sta"]));
         r.rows.iter().for_each(|_| want.push("ap"));
-        want.extend(["satellite", "satping", "satellite", "satping", "satdevices", "linkrate", "linkrate"]);
+        want.extend(["satellite", "satping", "satellite", "satping", "air", "air", "air", "jacks"]);
+        want.extend(["satdevices", "linkrate", "linkrate"]);
         want.extend(["devices", "leases", "satlog", "end"]);
         assert_eq!(r.names, want, "at {t}");
         assert!(r.headers > r.radios.len(), "no repeated header at {t}");
@@ -366,6 +391,8 @@ fn every_poll_has_the_routers_layout_and_the_right_moment() {
         if let Some((then, old)) = before {
             assert_eq!((r.uptime - old.uptime).round() as i64, t - then);
             assert!(r.ticks.iter().zip(&old.ticks).all(|(new, old)| new >= old), "at {t}");
+            let counted = r.ports.iter().zip(&old.ports);
+            assert!(counted.into_iter().all(|(new, old)| new.1 .1 >= old.1 .1 && new.1 .2 >= old.1 .2), "at {t}");
             let total = |r: &Read| r.ticks.iter().sum::<u64>();
             assert_eq!(total(&r) - total(&old), 400 * (t - then) as u64);
         }

@@ -29,6 +29,8 @@ fn system_and_internet() {
     let p = normal();
     let expected = SystemInfo {
         uptime_s: Some(384692),
+        clock_s: Some(384692.08),
+        temperature_c: Some(64.0),
         load1: Some(2.25),
         cpu_busy_ticks: Some(4050060 + 7118140 + 1734694 + 4073474),
         cpu_total_ticks: Some(4050060 + 7118140 + 136283116 + 1240 + 1734694 + 4073474),
@@ -41,14 +43,43 @@ fn system_and_internet() {
 
 #[test]
 fn radios() {
-    let radio = |name: &str, role, mhz| Radio { name: name.into(), role, frequency_mhz: Some(mhz) };
+    let radio =
+        |name: &str, role, mhz, chip| Radio { name: name.into(), role, frequency_mhz: Some(mhz), chip: some(chip) };
     let expected = [
-        radio("ath0", RadioRole::Clients, 5240),
-        radio("ath1", RadioRole::Clients, 2462),
-        radio("ath11", RadioRole::Backhaul, 2462),
-        radio("ath2", RadioRole::Backhaul, 5785),
+        radio("ath0", RadioRole::Clients, 5240, "wifi0"),
+        radio("ath1", RadioRole::Clients, 2462, "wifi1"),
+        radio("ath11", RadioRole::Backhaul, 2462, "wifi1"),
+        radio("ath2", RadioRole::Backhaul, 5785, "wifi2"),
     ];
     assert_eq!(normal().radios, expected);
+}
+
+#[test]
+fn ports_and_who_is_behind_them() {
+    let p = normal();
+    let port =
+        |port, link_mbps, rx_bytes, tx_bytes| PortReport { port, internet: port == 1, link_mbps, rx_bytes, tx_bytes };
+    let expected = [
+        port(1, Some(2500), 4712345678, 498765432),
+        port(2, None, 0, 0),
+        port(3, Some(1000), 81234567, 912345678),
+        port(4, Some(100), 4567890, 23456789),
+        port(5, None, 1200, 3400),
+    ];
+    assert_eq!(p.ports, expected);
+    assert_eq!(p.jacks, [(mac("00:00:5e:00:53:42"), 3)]);
+}
+
+#[test]
+fn how_busy_the_air_is() {
+    let air = |chip: &str, own, others, networks| AirReport {
+        chip: chip.into(),
+        own_pct: Some(own),
+        others_pct: Some(others),
+        networks: Some(networks),
+    };
+    let expected = [air("wifi1", 6.0, 41.0, 3), air("wifi0", 3.0, 2.0, 1), air("wifi2", 12.0, 5.0, 0)];
+    assert_eq!(normal().air, expected);
 }
 
 #[test]

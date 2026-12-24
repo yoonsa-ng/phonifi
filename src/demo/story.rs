@@ -15,6 +15,8 @@ const UPSTAIRS_DARK: [Spell; 3] = [
 ];
 const ROUTER_GONE: std::ops::Range<i64> = 14 * MIN..15 * MIN;
 const GARAGE_DEAF: std::ops::Range<i64> = 18 * MIN..20 * MIN;
+/// The provider's line is dead while everything at home works.
+const LINE_DEAD_AT: std::ops::Range<i64> = 24 * MIN..26 * MIN;
 /// A held outage starts this late, so that there is something to lose.
 const CALM_FIRST: i64 = 30;
 
@@ -101,6 +103,12 @@ impl Story {
                 Scene::Unreachable => t < CALM_FIRST,
                 _ => true,
             }
+    }
+
+    /// How long the internet takes to answer, in milliseconds, if it does.
+    pub fn internet(&self, t: i64) -> Option<f32> {
+        let dead = self.scene == Scene::Story && LINE_DEAD_AT.contains(&loop_at(t).1);
+        (self.reachable(t) && !dead).then(|| answer_ms(t, 0.4) as f32)
     }
 
     fn router_reboots(&self) -> impl Iterator<Item = i64> + '_ {

@@ -96,7 +96,13 @@ impl Scene<'_> {
             let outdated =
                 satellite.is_some_and(|s| cut_off(&s) || self.poll.satellite_clients.iter().any(|c| c.satellite == s));
             if !outdated && placed.insert(d.mac) {
-                out.push(ClientView { satellite, ..self.client(d.mac, Link::Wired) });
+                let jack = self.poll.jacks.iter().find(|j| satellite.is_none() && j.0 == d.mac).map(|j| j.1);
+                // Only the jack's speed is known. With a switch in between,
+                // the device's own can differ.
+                let port = self.poll.ports.iter().find(|p| Some(p.port) == jack);
+                let mbps = port.and_then(|p| p.link_mbps);
+                let plain = self.client(d.mac, Link::Wired);
+                out.push(ClientView { satellite, port: jack, tx_mbps: mbps, rx_mbps: mbps, ..plain });
             }
         }
         out
@@ -113,6 +119,7 @@ impl Scene<'_> {
             ip: c.ip.clone().or(plain.ip),
             satellite: Some(c.satellite),
             band: c.band,
+            port: c.wired_port,
             tx_mbps: c.tx_mbps,
             rx_mbps: c.rx_mbps,
             signal_score: c.signal_score,

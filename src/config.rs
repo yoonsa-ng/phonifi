@@ -5,6 +5,7 @@ use crate::model::Mac;
 use anyhow::{bail, Context};
 use serde::Deserialize;
 use std::collections::HashMap;
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Deserialize)]
@@ -21,6 +22,9 @@ pub struct Config {
     /// Measures what really gets through to a device behind the satellite.
     /// Without it the page shows only what the radios claim.
     pub speedtest: Option<SpeedtestConfig>,
+    /// Asks whether the internet answers. Without it the page has only the
+    /// router's word.
+    pub internet: Option<InternetConfig>,
     #[serde(default)]
     pub controls: ControlsConfig,
     #[serde(default)]
@@ -99,6 +103,22 @@ pub struct SpeedtestConfig {
     pub skip_while_in_use: Vec<u16>,
 }
 
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct InternetConfig {
+    /// Addresses and ports outside the home that always answer. No names:
+    /// then a broken name server would look like a broken line.
+    pub check: Vec<SocketAddr>,
+    pub every_s: u64,
+}
+
+impl Default for InternetConfig {
+    fn default() -> Self {
+        let check = [[1, 1, 1, 1], [8, 8, 8, 8]].map(|ip| SocketAddr::from((ip, 443)));
+        Self { check: check.into(), every_s: 10 }
+    }
+}
+
 /// Which buttons work. All are off unless turned on.
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -164,6 +184,11 @@ impl Config {
                 bail!("speedtest.seconds must be 1 to 30, and speedtest.every_minutes 0 or 10 to 1440");
             }
         }
+        if let Some(i) = &c.internet {
+            if i.check.is_empty() || i.check.len() > 4 || !(5..=60).contains(&i.every_s) {
+                bail!("internet.check needs one to four addresses, and internet.every_s must be 5 to 60");
+            }
+        }
         if let Some(url) = &c.extras.printer_status_url {
             crate::fetch::split_url(url).context("extras.printer_status_url")?;
         }
@@ -201,6 +226,7 @@ impl Config {
                 wired_limit_mbps: d_wired_limit(),
                 skip_while_in_use: vec![],
             }),
+            internet: Some(InternetConfig { every_s: 5, ..InternetConfig::default() }),
             controls: ControlsConfig { disconnect: true, reboot_satellite: true, reboot_router: true },
             extras: ExtrasConfig::default(),
             identify: IdentifyConfig::default(),
@@ -263,5 +289,19 @@ mod tests {
             assert!(Config::parse(&format!("{ok}{extra}")).is_err(), "{extra}");
         }
         assert!(Config::parse(&ok.replace("192.168.1.1", "-oProxyCommand=x")).is_err());
+    }
+
+    #[test]
+    fn the_internet_check() {
+        let with = |extra: &str| {
+            Config::parse(&format!("[router]\nhost='192.168.1.1'\nkey_file='k'\nknown_hosts_file='h'\n{extra}"))
+        };
+        assert_eq!(with("").unwrap().internet, None);
+        assert_eq!(with("[internet]\n").unwrap().internet, Some(InternetConfig::default()));
+        let own = with("[internet]\ncheck=['9.9.9.9:53']\nevery_s=30\n").unwrap().internet.unwrap();
+        assert_eq!((own.check[0].to_string(), own.every_s), ("9.9.9.9:53".into(), 30));
+        for bad in ["check=[]", "check=['example.com:443']", "check=['1.1.1.1']", "every_s=1", "every_s=600"] {
+            assert!(with(&format!("[internet]\n{bad}\n")).is_err(), "{bad}");
+        }
     }
 }

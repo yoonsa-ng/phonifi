@@ -18,6 +18,9 @@ struct Seen {
     misses: u32,
     /// Seen somewhere else by the last poll only.
     moving: Option<Place>,
+    here: Here,
+    /// Good, complete polls in a row without it, even with a good excuse.
+    absent: u32,
 }
 
 /// Everybody who is connected, as far as the event log has told.
@@ -30,9 +33,35 @@ pub struct Roster {
     /// The first complete poll has been taken in: from then on, somebody
     /// unknown has joined.
     settled: bool,
+    /// Who was here before Phoniquiti restarted, until the first complete
+    /// poll.
+    before: HashMap<Mac, Here>,
+    /// Changes to who is here since when, for the store.
+    news: HashMap<Mac, Option<Here>>,
 }
 
 impl Roster {
+    /// `before`: who was here when Phoniquiti stopped, a moment ago.
+    pub fn new(before: HashMap<Mac, Here>) -> Self {
+        Self { before, ..Self::default() }
+    }
+
+    pub fn here(&self, mac: &Mac) -> Option<Here> {
+        self.devices.get(mac).map(|d| d.here)
+    }
+
+    pub fn take_news(&mut self) -> Vec<(Mac, Option<Here>)> {
+        self.news.drain().collect()
+    }
+
+    /// The router restarted, and everything plugged into it lost its link.
+    pub fn router_restarted(&mut self, now: Ts) {
+        for (mac, d) in self.devices.iter_mut().filter(|(_, d)| d.place.is_none()) {
+            d.here = Here { since: now, witnessed: true };
+            self.news.insert(*mac, Some(d.here));
+        }
+    }
+
     pub fn was_on_satellite(&self, mac: &Mac) -> bool {
         match self.devices.get(mac) {
             Some(d) => d.place.is_some(),
@@ -64,12 +93,19 @@ impl Roster {
                 } else if self.settled {
                     tell(EventKind::Joined, c.mac, format!("{} joined", c.name));
                 }
-                let d = Seen { name: c.name.clone(), place: c.satellite, misses: 0, moving: None };
+                let here = self.before.remove(&c.mac).unwrap_or(Here { since: now, witnessed: self.settled });
+                self.news.insert(c.mac, Some(here));
+                let d = Seen { name: c.name.clone(), place: c.satellite, misses: 0, moving: None, here, absent: 0 };
                 self.devices.insert(c.mac, d);
                 continue;
             };
             d.name.clone_from(&c.name);
-            d.misses = 0;
+            if d.absent >= MISSES {
+                // It was cut off with its satellite, and has reconnected.
+                d.here = Here { since: now, witnessed: true };
+                self.news.insert(c.mac, Some(d.here));
+            }
+            (d.misses, d.absent) = (0, 0);
             if c.satellite == d.place {
                 d.moving = None;
             } else if d.moving == Some(c.satellite) {
@@ -84,8 +120,9 @@ impl Roster {
         }
         let mut gone: Vec<(Mac, Seen)> = Vec::new();
         for (mac, mut d) in absent {
-            if complete && !excused(d.place) {
-                d.misses += 1;
+            if complete {
+                d.absent = d.absent.saturating_add(1);
+                d.misses += u32::from(!excused(d.place));
             }
             if d.misses >= MISSES {
                 gone.push((mac, d));
@@ -99,9 +136,14 @@ impl Roster {
         self.left_satellite.extend(gone.iter().filter(|(_, d)| d.place.is_some()).map(|(mac, _)| (*mac, now)));
         gone.sort_by(|a, b| (&a.1.name, a.0).cmp(&(&b.1.name, b.0)));
         for (mac, d) in gone {
+            self.news.insert(mac, None);
             tell(EventKind::Left, mac, format!("{} left", d.name));
         }
-        self.settled |= complete;
+        if complete {
+            self.settled = true;
+            // They left while Phoniquiti was off.
+            self.news.extend(self.before.drain().map(|(mac, _)| (mac, None)));
+        }
         events
     }
 }

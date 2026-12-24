@@ -9,6 +9,7 @@ use phoniquiti::config::ServerConfig;
 use phoniquiti::control::{Controls, Nobody};
 use phoniquiti::extras::Extras;
 use phoniquiti::history::History;
+use phoniquiti::internet::InternetWatch;
 use phoniquiti::model::*;
 use phoniquiti::score::{judge, Reason, Score};
 use phoniquiti::speedtest::SpeedTests;
@@ -88,6 +89,7 @@ fn network(satellites: Vec<SatelliteView>) -> Snapshot {
             problems: vec![],
         },
         router: RouterView { reachable: true, ..Default::default() },
+        internet: None,
         satellites,
         clients: vec![],
     }
@@ -316,6 +318,7 @@ async fn the_answer_is_as_documented() {
     };
     let (live, rx) = watch::channel(fresh(5));
     let speed = SpeedTests::start(None, store.clone(), rx.clone(), false);
+    let internet = InternetWatch::start(None, store.clone(), rx.clone(), None);
     let controls = Controls::start(Default::default(), Arc::new(Nobody), store.clone(), rx.clone());
     let app = router(AppState {
         live: rx,
@@ -323,6 +326,7 @@ async fn the_answer_is_as_documented() {
         server: Arc::new(ServerConfig::default()),
         speed,
         controls,
+        internet,
         extras: Extras::new(Default::default(), Path::new(""), true),
     })
     .unwrap();

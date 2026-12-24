@@ -2,6 +2,7 @@ use anyhow::Context;
 use clap::Parser;
 use phoniquiti::control::{Commander, Controls};
 use phoniquiti::extras::Extras;
+use phoniquiti::internet::InternetWatch;
 use phoniquiti::speedtest::{self, SpeedTests};
 use phoniquiti::{
     api, config, demo, discover, history::History, netguard, poll, router, store::Store, version::VERSION,
@@ -66,19 +67,22 @@ async fn main() -> anyhow::Result<()> {
     let (tx, rx) = watch::channel(Arc::new(engine.empty(now)));
     let speed = SpeedTests::start(cfg.speedtest.clone(), store.clone(), rx.clone(), args.demo);
     let interval = cfg.router.poll_interval_s;
+    let mut made_up = None;
     let (poller, commander): (Pin<Box<dyn Future<Output = ()> + Send>>, Arc<dyn Commander>) = if args.demo {
         let source = demo::DemoSource::new(now);
         let commander = Arc::new(source.commander());
+        made_up = Some(source.internet());
         (Box::pin(poll::run(source, engine, interval, tx)), commander)
     } else {
         let link = router::RouterLink::new(&cfg)?;
         let commander = Arc::new(link.commander());
         (Box::pin(poll::run(link, engine, interval, tx)), commander)
     };
+    let internet = InternetWatch::start(cfg.internet.clone(), store.clone(), rx.clone(), made_up);
     let controls = Controls::start(cfg.controls, commander, store.clone(), rx.clone());
     let extras = Extras::new(cfg.extras.clone(), &cfg.history.database, args.demo);
     let server = Arc::new(cfg.server.clone());
-    let app = api::router(api::AppState { live: rx, store: store.clone(), server, speed, controls, extras })?;
+    let app = api::router(api::AppState { live: rx, store: store.clone(), server, speed, internet, controls, extras })?;
 
     let addr = SocketAddr::new(bind, cfg.server.port);
     let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| format!("cannot listen on {addr}"))?;

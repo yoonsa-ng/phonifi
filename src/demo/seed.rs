@@ -2,8 +2,10 @@
 //! saved.
 
 use super::net::*;
+use super::story::{Scene, Story};
 use crate::history::History;
 use crate::model::*;
+use std::collections::HashMap;
 
 /// Garage ignored pings for a while.
 const DEAF: [(i64, i64); 4] = [
@@ -23,6 +25,9 @@ const VISITORS: [(u8, u8, &str, i64, i64); 2] = [
     (0x00, 0x5e, "GUEST-LAPTOP", -(19 * DAY + 5 * HOUR + 1702), 4 * HOUR + 700),
     (0x02, 0x5f, "Violet phone", -(6 * DAY + 6 * HOUR + 958), 2 * HOUR + 95),
 ];
+/// Devices and radios are remembered for fewer days: that is plenty to look
+/// at, and the demo starts sooner.
+const RECENT: i64 = 8 * DAY;
 /// Good polls in a full minute.
 const SAMPLES: i64 = 12;
 
@@ -54,7 +59,26 @@ pub fn seed(history: &dyn History, now: Ts, days: i64, utc_offset: i64) -> anyho
         }
         history.record_event(e)?;
     }
-    Ok(())
+    for (at, len, fault) in internet_outages().filter(|o| o.0 >= from) {
+        let o = InternetOutage { id: 0, started_at: now + at, ended_at: Some(now + at + len), fault };
+        history.save_internet_outage(&o)?;
+    }
+    slots(history, now, from.max(-RECENT), utc_offset, &events)?;
+
+    // Phoniquiti ran until a moment ago and knows since when they are here.
+    history.note_devices(now - MIN, &regulars)?;
+    let here = Story { scene: Scene::Calm, orders: vec![] }.present(0);
+    let here = here.iter().map(|s| (s.dev.mac, Some(Here { since: now + s.since, witnessed: true })));
+    history.save_here(&here.collect::<Vec<_>>())?;
+    history.remember_names(&VISITORS.map(|(first, last, name, ..)| (mac(first, last), name.to_string(), None)))
+}
+
+/// Start, length and reason, oldest first.
+fn internet_outages() -> impl Iterator<Item = (i64, i64, Fault)> {
+    let mut all: Vec<_> = LINE_DEAD.iter().map(|(from, len)| (*from, *len, Fault::Provider)).collect();
+    all.push((BOOT, BOOTED - BOOT, Fault::Router));
+    all.sort_by_key(|o| o.0);
+    all.into_iter()
 }
 
 fn outage(o: &PastOutage, now: Ts) -> Outage {
@@ -92,17 +116,133 @@ fn minutes(history: &dyn History, now: Ts, from: i64, utc_offset: i64) -> anyhow
             for (unit, troubles) in &troubles {
                 history.record_minute(&one_minute(*unit, ts, minute, troubles, unreachable, evening))?;
             }
+            let dead = internet_outages().map(|(from, len, _)| overlap(minute, (from, from + len))).sum::<i64>();
+            history.record_internet_minute(&internet_minute(ts, dead, evening))?;
+            if minute.0 >= -RECENT {
+                history.record_router_minute(&router_minute(ts, dead, evening))?;
+            }
         }
         ts += MIN;
     }
     Ok(())
 }
 
-/// 0 to 1: how busy the air is. It peaks at half past eight in the evening.
-fn evening(second_of_day: i64) -> f64 {
-    let off = (second_of_day - (20 * HOUR + 1800)).abs();
-    let off = off.min(DAY - off);
-    (1.0 - off as f64 / (4 * HOUR) as f64).max(0.0)
+/// `dead`: seconds without internet.
+fn internet_minute(ts: Ts, dead: i64, evening: f64) -> InternetMinute {
+    let ms = answer_ms(ts, evening);
+    let failed = SAMPLES * dead / MIN;
+    let one = |v: f64| (v * 10.0).round() as f32 / 10.0;
+    let slowest = ms * (1.05 + 0.5 * chance(0xe001, ts).powi(4));
+    InternetMinute {
+        ts,
+        tries: SAMPLES as u32,
+        failed: failed as u32,
+        ms: (failed < SAMPLES).then(|| MinAvgMax { min: one(ms * 0.93), avg: one(ms), max: one(slowest) }),
+    }
+}
+
+fn router_minute(ts: Ts, dead: i64, evening: f64) -> RouterMinute {
+    let span = |avg: f64, low: f64, high: f64| {
+        let one = |v: f64| (v * 10.0).round() as f32 / 10.0;
+        MinAvgMax { min: one(avg * low), avg: one(avg), max: one(avg * high) }
+    };
+    let flows = (MIN - dead) as f64 / MIN as f64;
+    let burst = 1.0 + 14.0 * chance(0xe002, ts.div_euclid(4 * MIN)).powi(6);
+    let traffic = |per_s: f64, salt: u64| {
+        per_s * 8.0 / 1e6 * flows * (0.25 + 1.6 * evening) * burst * (1.0 + 0.5 * noise(0xe003 + salt, ts, 1200))
+    };
+    let (down, up) = (traffic(INTERNET_PER_S.0, 0), traffic(INTERNET_PER_S.1, 1));
+    RouterMinute {
+        ts,
+        down: Some(span(down, 0.4, 1.9)),
+        up: Some(span(up, 0.5, 1.7)),
+        temperature_c: Some(temperature(ts, evening) as f32),
+        air: CHIPS
+            .iter()
+            .map(|c| {
+                let (own, others) = c.busy(ts, evening);
+                AirMinute { chip: c.name.into(), own: span(own, 0.6, 1.6), others: span(others, 0.7, 1.35) }
+            })
+            .collect(),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Where the devices were
+// ---------------------------------------------------------------------------
+
+/// Plays the events to know who was where, in steps of five minutes.
+fn slots(history: &dyn History, now: Ts, from: i64, utc_offset: i64, events: &[Event]) -> anyhow::Result<()> {
+    const SLOT: i64 = 5 * MIN;
+    let down: Vec<(Unit, Spell)> = Unit::SATELLITES
+        .into_iter()
+        .flat_map(|u| troubles(u).into_iter().map(move |s| (u, s)))
+        .filter(|(_, s)| s.state == SatState::Down)
+        .collect();
+    // The visitors come with their events.
+    let mut place: HashMap<Mac, Unit> = DEVICES.iter().map(|d| (d.mac, d.home)).collect();
+    place.insert(GHOST, Unit::Router);
+    let mut events = events.iter().peekable();
+    let mut ts = (now + from).div_euclid(SLOT) * SLOT;
+    while ts + SLOT <= now {
+        let slot = (ts - now, ts - now + SLOT);
+        while let Some(e) = events.next_if(|e| e.at < ts + SLOT / 2) {
+            let Some(mac) = e.mac else { continue };
+            match e.kind {
+                EventKind::Left => {
+                    place.remove(&mac);
+                }
+                EventKind::Joined => {
+                    place.insert(mac, DEVICES.iter().find(|d| d.mac == mac).map_or(Unit::Router, |d| d.home));
+                }
+                EventKind::NewDevice => {
+                    place.insert(mac, Unit::Router);
+                }
+                EventKind::Moved => {
+                    let to = Unit::SATELLITES.into_iter().find(|u| e.text.ends_with(&format!("to {}", u.name())));
+                    place.insert(mac, to.unwrap_or(Unit::Router));
+                }
+                _ => {}
+            }
+        }
+        if GAPS.iter().all(|(from, len)| overlap(slot, (*from, from + len)) == 0) {
+            let evening = evening((ts + utc_offset).rem_euclid(DAY));
+            let cut = |unit: Unit| down.iter().any(|(u, s)| *u == unit && overlap(slot, (s.from, s.to)) > SLOT / 2);
+            let here = place.iter().filter(|(_, unit)| !cut(**unit));
+            let here: Vec<DeviceSlot> = here.map(|(mac, unit)| device_slot(*mac, *unit, ts, evening)).collect();
+            history.record_device_slots(&here)?;
+        }
+        ts += SLOT;
+    }
+    Ok(())
+}
+
+fn device_slot(mac: Mac, unit: Unit, ts: Ts, evening: f64) -> DeviceSlot {
+    let dev = DEVICES.iter().find(|d| d.mac == mac);
+    let (via, per_s) = dev.map_or((Via::Wifi(&AX5, -59), 40e3), |d| (d.via, d.per_s));
+    let seed = u64::from(mac.0[5]) << 8;
+    let on_router = unit == Unit::Router;
+    let signal = match via {
+        Via::Wired(..) => None,
+        Via::Wifi(_, dbm) => {
+            let dbm = f64::from(dbm) + 2.5 * noise(seed + 11, ts, 3 * HOUR) + 1.5 * noise(seed + 12, ts, 20 * MIN);
+            let (usual, swing) = if on_router { (dbm, 3.0) } else { ((dbm + 100.0) * 1.5, 4.0) };
+            let (low, high) = (swing * (0.4 + chance(seed + 13, ts)), swing * (0.4 + chance(seed + 14, ts)));
+            Some(MinAvgMax { min: (usual - low) as f32, avg: usual as f32, max: (usual + high) as f32 })
+        }
+    };
+    let burst = 0.15 + 5.0 * chance(seed + 15, ts).powi(5) + 1.4 * evening;
+    let bytes = |share: f64| {
+        (on_router && matches!(via, Via::Wifi(..))).then_some((per_s.max(20.0) * share * 300.0 * burst) as u64)
+    };
+    DeviceSlot {
+        ts,
+        mac,
+        satellite: (!on_router).then(|| unit.mac()),
+        signal,
+        tx_bytes: bytes(1.0),
+        rx_bytes: bytes(0.15),
+    }
 }
 
 fn one_minute(
@@ -168,7 +308,13 @@ fn events(now: Ts, utc_offset: i64) -> Vec<Event> {
     let mut out = vec![
         event(BOOT, RouterUnreachable, None, "The router did not answer".into()),
         event(BOOTED, RouterBack, None, "The router answers again".into()),
+        event(BOOT, RouterRestarted, None, "The router restarted".into()),
     ];
+    for (from, len, fault) in internet_outages() {
+        let after = crate::poll::words::duration(len);
+        out.push(event(from, InternetOut, None, crate::internet::went_out(fault).into()));
+        out.push(event(from + len, InternetBack, None, format!("The internet is back after {after}")));
+    }
     let mut quiet: Vec<(i64, i64)> = GAPS.iter().map(|(from, len)| (*from, from + len)).collect();
     quiet.push((BOOT, BOOTED));
 

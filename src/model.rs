@@ -112,6 +112,12 @@ pub struct RouterPoll {
     pub leases: Vec<Lease>,
     /// Drops and returns of satellites, from the router's log, oldest first.
     pub link_events: Vec<LinkEvent>,
+    /// The router's own jacks. Empty if its script is from before 0.0.0.6.
+    pub ports: Vec<PortReport>,
+    /// Which jack the router hears a device through.
+    pub jacks: Vec<(Mac, u8)>,
+    /// How busy the air is, for each of the router's Wi-Fi chips.
+    pub air: Vec<AirReport>,
     /// The poll reached its end marker. A cut-off poll is still used, but a
     /// device missing from it has not necessarily left.
     pub complete: bool,
@@ -122,6 +128,10 @@ pub struct RouterPoll {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SystemInfo {
     pub uptime_s: Option<u64>,
+    /// The uptime with its fraction: the clock for the traffic counters.
+    pub clock_s: Option<f64>,
+    /// The hottest place on the router's chip.
+    pub temperature_c: Option<f32>,
     pub load1: Option<f32>,
     /// Ticks since boot from `/proc/stat`; CPU use needs two polls.
     pub cpu_busy_ticks: Option<u64>,
@@ -143,6 +153,34 @@ pub struct Radio {
     pub name: String,
     pub role: RadioRole,
     pub frequency_mhz: Option<u32>,
+    /// `wifi0`: the part of the hardware it runs on. Two radios can share one,
+    /// and then they share its channel.
+    pub chip: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PortReport {
+    /// As printed on the case.
+    pub port: u8,
+    /// It leads to the internet.
+    pub internet: bool,
+    /// `None`: no cable, or nothing at its other end.
+    pub link_mbps: Option<u32>,
+    /// Into the router, and out of it, since it started.
+    pub rx_bytes: u64,
+    pub tx_bytes: u64,
+}
+
+/// Percent of the time that a chip's channel is in use.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AirReport {
+    pub chip: String,
+    /// By the router and its own devices.
+    pub own_pct: Option<f32>,
+    /// By other networks, and whatever else sends there.
+    pub others_pct: Option<f32>,
+    /// Networks of other people heard on the channel.
+    pub networks: Option<u32>,
 }
 
 /// One entry of a radio's station list, with its traffic counters. On a
@@ -290,6 +328,8 @@ pub struct Snapshot {
     pub demo: bool,
     pub freshness: Freshness,
     pub router: RouterView,
+    /// `None` if this is not checked, or no check has ended yet.
+    pub internet: Option<InternetView>,
     pub satellites: Vec<SatelliteView>,
     pub clients: Vec<ClientView>,
 }
@@ -319,6 +359,69 @@ pub struct RouterView {
     pub load1: Option<f32>,
     pub cpu_pct: Option<f32>,
     pub mem_pct: Option<f32>,
+    pub temperature_c: Option<f32>,
+    /// What went through the internet jack since the poll before.
+    pub down_mbps: Option<f32>,
+    pub up_mbps: Option<f32>,
+    /// Empty if the router's script is too old to report them.
+    pub ports: Vec<PortView>,
+    pub radios: Vec<RadioView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PortView {
+    /// As printed on the case.
+    pub port: u8,
+    pub internet: bool,
+    /// `None`: no cable, or nothing at its other end.
+    pub link_mbps: Option<u32>,
+    /// Out of the router and into it, since the poll before.
+    pub to_mbps: Option<f32>,
+    pub from_mbps: Option<f32>,
+}
+
+/// One of the router's Wi-Fi chips. All that it does shares one channel.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct RadioView {
+    /// `wifi0`
+    pub chip: String,
+    pub band: Option<Band>,
+    pub channel: Option<u16>,
+    pub for_devices: bool,
+    pub for_satellites: bool,
+    /// Percent of the time that the channel is in use, by this network and by
+    /// everybody else. `None` if the router's script is too old.
+    pub own_pct: Option<f32>,
+    pub others_pct: Option<f32>,
+    /// Other people's networks on the same channel.
+    pub networks: Option<u32>,
+    /// Devices on it now, satellites not included.
+    pub client_count: usize,
+}
+
+/// Whether the internet answers, as this computer sees it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InternetView {
+    pub answers: bool,
+    /// How long the last answer took.
+    pub ms: Option<f32>,
+    /// When it came or went, as far as Phoniquiti saw.
+    pub since: Option<Ts>,
+    /// Why it is out. `None` while it answers.
+    pub fault: Option<Fault>,
+}
+
+/// Where the way to the internet is broken.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Fault {
+    /// The router itself did not answer.
+    Router,
+    /// Nothing is plugged into the router's internet jack, or the modem is
+    /// off.
+    Cable,
+    /// All is well up to the router's internet jack.
+    Provider,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -466,6 +569,12 @@ pub struct ClientView {
     pub satellite: Option<Mac>,
     pub link: Link,
     pub band: Option<Band>,
+    /// Since when it has been here without a break. This is what Phoniquiti
+    /// saw, not what the router says: that is `connected_s`.
+    pub here: Option<Here>,
+    /// The jack its cable is in, as printed on the case of its unit. Several
+    /// devices can share one through a switch.
+    pub port: Option<u8>,
     /// Router or satellite to device.
     pub tx_mbps: Option<u32>,
     pub rx_mbps: Option<u32>,
@@ -502,6 +611,8 @@ impl ClientView {
             satellite: None,
             link,
             band: None,
+            here: None,
+            port: None,
             tx_mbps: None,
             rx_mbps: None,
             signal_dbm: None,
@@ -582,6 +693,12 @@ pub enum EventKind {
     SatelliteState,
     RouterUnreachable,
     RouterBack,
+    /// The router started again, by itself or because somebody asked.
+    RouterRestarted,
+    InternetOut,
+    InternetBack,
+    /// Somebody pressed a button on the page.
+    Action,
 }
 
 /// One line of the event log.
@@ -592,6 +709,84 @@ pub struct Event {
     pub mac: Option<Mac>,
     /// Plain words, ready to show.
     pub text: String,
+}
+
+/// One minute of asking whether the internet answers.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InternetMinute {
+    pub ts: Ts,
+    /// Checks, and how many of them got no answer.
+    pub tries: u32,
+    pub failed: u32,
+    /// How long the answers took.
+    pub ms: Option<MinAvgMax>,
+}
+
+/// A time without internet.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InternetOutage {
+    /// 0 until the store has saved it.
+    pub id: i64,
+    pub started_at: Ts,
+    /// `None` while it lasts.
+    pub ended_at: Option<Ts>,
+    pub fault: Fault,
+}
+
+/// One minute of the router itself.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RouterMinute {
+    pub ts: Ts,
+    /// Through the internet jack, Mbit/s.
+    pub down: Option<MinAvgMax>,
+    pub up: Option<MinAvgMax>,
+    pub temperature_c: Option<f32>,
+    pub air: Vec<AirMinute>,
+}
+
+/// One minute of one chip's channel, in percent of the time.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AirMinute {
+    pub chip: String,
+    pub own: MinAvgMax,
+    pub others: MinAvgMax,
+}
+
+/// Five minutes of one device. No slot means that it was not connected, or
+/// that nobody watched: then no other device has one either.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeviceSlot {
+    pub ts: Ts,
+    pub mac: Mac,
+    /// Where it was last in this time. `None`: on the router.
+    pub satellite: Option<Mac>,
+    /// dBm on the router, a score from 0 to 100 on a satellite, none on a
+    /// cable. Only readings from that last place count.
+    pub signal: Option<MinAvgMax>,
+    /// Counted by the router's own Wi-Fi only. To the device, and from it.
+    pub tx_bytes: Option<u64>,
+    pub rx_bytes: Option<u64>,
+}
+
+/// How long Phoniquiti has seen a device without a break.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Here {
+    pub since: Ts,
+    /// Phoniquiti saw it come. Otherwise it was there before Phoniquiti began
+    /// to look, so it may have been here for longer.
+    pub witnessed: bool,
+}
+
+/// A device Phoniquiti has seen, connected or not.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct KnownDevice {
+    pub mac: Mac,
+    /// The owner's name for it, or the last one Phoniquiti had.
+    pub name: Option<String>,
+    pub kind: Option<Kind>,
+    pub first_seen: Ts,
+    /// To within ten minutes.
+    pub last_seen: Ts,
 }
 
 /// One run of the speed test, or the reason it did not run.

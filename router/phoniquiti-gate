@@ -45,10 +45,11 @@ is_ipv4() {
     done
 }
 
-# Sets `normal` and `backhaul` to the names of the radios and prints the
-# topology. The lines hold more than the four fields that may be shown.
+# Sets `normal` and `backhaul` to the names of the radios, `chips` to each chip
+# with its first radio, and prints the topology. The lines hold more than the
+# four fields that may be shown.
 read_topology() {
-    normal= backhaul= role=
+    normal= backhaul= chips= role=
     [ -r "$ROOT/tmp/wifi_topology" ] || return 0
     while IFS=: read -r role kind wifi ath rest || [ -n "$role" ]; do
         case $role:$kind:$wifi in
@@ -61,6 +62,7 @@ read_topology() {
             NORMAL) normal="$normal $ath" ;;
             BACKHAUL) backhaul="$backhaul $ath" ;;
         esac
+        case " $chips" in *" $wifi="*) ;; *) chips="$chips $wifi=$ath" ;; esac
         printf '%s:AP:%s:%s\n' "$role" "$wifi" "$ath"
     done <"$ROOT/tmp/wifi_topology"
 }
@@ -94,6 +96,75 @@ first_line() {
     line=
     [ ! -r "$1" ] || read -r line <"$1"
     printf '%s\n' "$line"
+}
+
+# Sets `value` to the number in a file, or to 0. Some of these files cannot be
+# read while no cable is plugged in.
+number() {
+    value=
+    [ ! -r "$1" ] || { read -r value <"$1"; } 2>/dev/null
+    case $value in '' | *[!0-9]*) value=0 ;; esac
+}
+
+# The jacks, numbered as on the case: NETGEAR's own scripts have this table.
+# Sets `jacks` to the numbers the bridge gives those of the home network.
+ports() {
+    model= jacks=
+    [ ! -r "$ROOT/tmp/orbi_project" ] || read -r model <"$ROOT/tmp/orbi_project"
+    net=$ROOT/sys/class/net
+    printf '@@ports\n'
+    for n in 1 2 3 4 5; do
+        [ -d "$net/eth$n" ] || continue
+        case $model:$n in
+            Orbipro6:5) jack=1 ;;
+            Orbipro6:*) jack=$((n + 1)) ;;
+            *) jack=$n ;;
+        esac
+        side=lan
+        if [ -e "$net/brwan/brif/eth$n" ]; then
+            side=wan
+        elif [ -r "$net/eth$n/brport/port_no" ]; then
+            at=
+            read -r at <"$net/eth$n/brport/port_no"
+            case $at in 0x$x | 0x$x$x) jacks="$jacks $((at))=$jack" ;; esac
+        fi
+        number "$net/eth$n/carrier"
+        [ "$value" = 0 ] || number "$net/eth$n/speed"
+        mbps=$value
+        number "$net/eth$n/statistics/rx_bytes"
+        received=$value
+        number "$net/eth$n/statistics/tx_bytes"
+        printf '%s %s %s %s %s\n' "$jack" "$side" "$mbps" "$received" "$value"
+    done
+}
+
+# Who is behind which jack.
+plugged() {
+    printf '@@jacks\n'
+    brctl showmacs br-lan 2>/dev/null | awk -v jacks="$jacks" '
+        BEGIN {
+            n = split(jacks, pair, " ")
+            for (i = 1; i <= n; i++) { split(pair[i], p, "="); jack[p[1]] = p[2] }
+        }
+        $3 == "no" && ($1 in jack) && length($2) == 17 && $2 !~ /[^0-9A-Fa-f:]/ { print $2, jack[$1] }
+    '
+}
+
+# The hottest place on the chip, in degrees Celsius.
+heat() {
+    hottest=0
+    set +f
+    set -- "$ROOT"/sys/class/thermal/thermal_zone*
+    set -f
+    for zone in "$@"; do
+        kind=
+        [ ! -r "$zone/type" ] || read -r kind <"$zone/type"
+        case $kind in tsens*) ;; *) continue ;; esac
+        number "$zone/temp"
+        [ "$value" -le "$hottest" ] || hottest=$value
+    done
+    printf '@@heat\n'
+    [ "$hottest" = 0 ] || printf '%s\n' "$hottest"
 }
 
 modified() {
@@ -135,6 +206,36 @@ radio() {
         printf '%s\n' "$line"
     done
     IFS=$WS
+}
+
+# How busy the air is around chip $1 with radio $2, in percent of the time: its
+# own traffic, and everybody else's. Then how many networks other than those of
+# the units $3 it hears on its channel. Only their number: names stay here.
+air() {
+    own=- others=-
+    IFS=$NL
+    for line in $(apstats -r -i "$1" 2>/dev/null); do
+        case $line in
+            "Self BSS chan util "*=*) own=${line##*=} ;;
+            "OBSS chan util "*=*) others=${line##*=} ;;
+        esac
+    done
+    IFS=$WS
+    heard=$(wlanconfig "$2" list ap 2>/dev/null | awk -v units="$3" '
+        BEGIN { units = tolower(units) }
+        {
+            # A name can hold anything, spaces too, so the address is searched.
+            for (i = 1; i < NF; i++) {
+                if (length($i) != 17 || $i ~ /[^0-9A-Fa-f:]/ || $(i + 1) ~ /[^0-9]/) continue
+                if (!index(units, tolower(substr($i, 3, 13)))) n++
+                break
+            }
+        }
+        END { print n + 0 }
+    ')
+    # One write, as in ping_satellite. Unquoted, to lose the spaces.
+    set -- "$1" $own $others $heard
+    [ $# != 4 ] || printf '@@air %s\n%s %s %s\n' "$1" "$2" "$3" "$4"
 }
 
 counters() {
@@ -193,6 +294,10 @@ poll() {
         case $line in Mem:*) printf '%s\n' "$line" ;; esac
     done
 
+    # Right after the uptime, which is the clock for the traffic on each jack.
+    ports
+    heat
+
     printf '@@internet\n'
     if routes=$(ip route 2>/dev/null); then
         case $NL$routes in *"${NL}default "*) echo 1 ;; *) echo 0 ;; esac
@@ -213,7 +318,12 @@ poll() {
     done
     # Together, because each one that is gone takes a second.
     for s in $satellites; do ping_satellite "${s%=*}" "${s#*=}" & done
+    # These take most of a second too, and wait for the chip, not the processor.
+    units=
+    [ ! -r "$ROOT/sys/class/net/br-lan/address" ] || read -r units <"$ROOT/sys/class/net/br-lan/address"
+    for c in $chips; do air "${c%=*}" "${c#*=}" "$units $satellites" & done
     wait
+    plugged
 
     f=$ROOT/tmp/netscan/satellite_attached_dev
     if [ -r "$f" ]; then
