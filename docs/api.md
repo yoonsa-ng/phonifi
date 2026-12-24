@@ -33,8 +33,11 @@ known data and must be shown greyed out, with `freshness.error`.
                  "streams_rx": 4, "connected_s": 6520}
   }],
   "clients": [{
-    "mac": "00:00:5e:00:53:21", "name": "Living room TV", "name_source": "alias",
-    "ip": "192.168.1.60", "model": null, "kind": "TV", "satellite": "00:00:5e:00:53:10",
+    "mac": "00:00:5e:00:53:21", "name": "Living room TV", "name_source": "owner",
+    "kind": "tv", "kind_source": "announced",
+    "automatic": {"name": "EXAMPLE-55", "name_source": "router", "kind": "tv", "kind_source": "announced"},
+    "hostname": "EXAMPLE-55", "announced_name": "Living room", "model": "Example TV 55",
+    "maker": "Example", "ip": "192.168.1.60", "satellite": "00:00:5e:00:53:10",
     "link": "wifi", "band": "5", "tx_mbps": 866, "rx_mbps": 866, "signal_dbm": null,
     "signal_score": 56, "connected_s": 6600, "tx_bytes": null, "rx_bytes": null,
     "is_new": false, "private_mac": false, "first_seen": 1768000000
@@ -44,7 +47,14 @@ known data and must be shown greyed out, with `freshness.error`.
 
 - `state`: `up`, `degraded`, `hung`, `down`, `unknown`.
 - `failing`: any of `backhaul`, `ping`, `canary`.
-- `name_source`: `alias`, `router`, `dhcp`, `mac`.
+- `name_source`: `owner` (typed on the page), `alias` (the file of names),
+  `router`, `dhcp`, `announced` (the device's own answer), `mac`.
+- `kind`: what the device is, or null if that is not clear. The words are in
+  `Kind` in `src/model.rs`. `kind_source`: `owner` (picked on the page),
+  `announced`, `name` or `maker`; the last two are guesses.
+- `automatic`: the name and kind without the owner's.
+- `model` and `announced_name` are what the device answered when it was asked.
+  The router's own guesses at models and types are not used.
 - Clients are sorted by name. A satellite is not a client.
 
 ### `GET /api/history/backhaul?satellite=<mac>&hours=24`
@@ -118,6 +128,12 @@ header, if there is one, must match `Host`.
 ### `POST /api/devices/<mac>/acknowledge`
 Body `{}`. Removes the "new" badge. `200 {"ok": true}`, or `404` for a device
 never seen. The badge disappears within a minute.
+
+### `POST /api/devices/<mac>/label`
+Body `{"name": "Desk lamp", "kind": "light"}`, or only one of the two. `null`
+or an empty text brings back the automatic one. `200 {"ok": true}`; it shows at
+once and removes the "new" badge. `400` for an unknown kind, `404` for a device
+never seen. Names are cut at 64 characters.
 
 ### `POST /api/speedtest`
 Body `{}`. Starts a test now. `202 {"ok": true}`; the result appears in the

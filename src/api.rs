@@ -4,8 +4,11 @@
 use crate::config::ServerConfig;
 use crate::control::{self, Controls};
 use crate::extras::{self, Extras};
+use crate::history::History;
+use crate::identify::put_label;
 use crate::model::*;
 use crate::netguard::{is_proxy_header, Guard};
+use crate::parse::text;
 use crate::score;
 use crate::speedtest::{self, SpeedTests};
 use crate::store::Store;
@@ -60,6 +63,7 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         .route("/api/outages", get(outages))
         .route("/api/events", get(events))
         .route("/api/devices/{mac}/acknowledge", post(acknowledge))
+        .route("/api/devices/{mac}/label", post(label))
         .merge(speedtest::routes())
         .merge(control::routes())
         .merge(score::routes())
@@ -86,6 +90,7 @@ fn web_page() -> Router<AppState> {
         "/app.css", CSS, "app.css";
         "/app.js", JS, "app.js";
         "/core.js", JS, "core.js";
+        "/kinds.js", JS, "kinds.js";
         "/header.css", CSS, "header.css";
         "/header.js", JS, "header.js";
         "/topology.css", CSS, "topology.css";
@@ -247,6 +252,12 @@ async fn current_state(State(s): State<AppState>) -> Json<Snapshot> {
 pub(crate) fn snapshot(s: &AppState) -> Snapshot {
     let mut snapshot = Snapshot::clone(&s.live.borrow());
     refresh(&mut snapshot.freshness, now());
+    // The poller does the same, but a new name should not wait for it.
+    let labels = s.store.labels();
+    for c in &mut snapshot.clients {
+        put_label(c, labels.get(&c.mac));
+    }
+    sort_clients(&mut snapshot.clients);
     snapshot
 }
 
@@ -291,6 +302,37 @@ async fn acknowledge(State(s): State<AppState>, path: Result<Path<String>, PathR
         return Err(Refusal::bad("The body must be a JSON object: {}."));
     }
     if !history(&s, move |store| store.acknowledge(&mac, now())).await? {
+        return Err(Refusal::new(StatusCode::NOT_FOUND, "Phoniquiti has never seen this device."));
+    }
+    Ok(Json(json!({"ok": true})))
+}
+
+/// The owner's name and type for a device. What is not mentioned stays as it
+/// is; `null` or an empty text brings back what Phoniquiti says by itself.
+async fn label(State(s): State<AppState>, path: Result<Path<String>, PathRejection>, body: Body) -> Answer {
+    let mac = mac(&path.map_err(|_| Refusal::bad(NOT_A_MAC))?)?;
+    let body = to_bytes(body, MAX_BODY).await.unwrap_or_default();
+    let Ok(Value::Object(mut body)) = serde_json::from_slice(&body) else {
+        return Err(Refusal::bad("The body must be a JSON object with a name, a kind or both."));
+    };
+    let name = match body.remove("name") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(name)) => Some(text::name(&name)),
+        Some(_) => return Err(Refusal::bad("The name must be text.")),
+    };
+    let kind = match body.remove("kind") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::String(kind)) if kind.is_empty() => Some(None),
+        Some(kind) => Some(Some(
+            serde_json::from_value(kind).map_err(|_| Refusal::bad("Phoniquiti does not know this type of device."))?,
+        )),
+    };
+    if !body.is_empty() || (name.is_none() && kind.is_none()) {
+        return Err(Refusal::bad("Only a name and a kind can be set, and at least one of them."));
+    }
+    if !history(&s, move |store| store.set_label(&mac, name, kind, now())).await? {
         return Err(Refusal::new(StatusCode::NOT_FOUND, "Phoniquiti has never seen this device."));
     }
     Ok(Json(json!({"ok": true})))

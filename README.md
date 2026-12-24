@@ -36,6 +36,9 @@ the memo.
   goes dark, there's a record of exactly when and for how long
 - **Client table** — per-client link rate, signal and radio, with
   never-seen-before devices flagged
+- **Devices by what they are** — phones, printers, lamps, told apart by what
+  they say about themselves, their names and their makers, not by the router's
+  guesses; give any of them your own name and type right on the page
 - **Measured vs. negotiated** — optional scheduled iperf3 tests across
   the backhaul, charted against the rate the radios claim
 - **Safe controls** — reboot a hung satellite from the couch, reboot the
@@ -95,6 +98,9 @@ restarts, is in [orbi-sxr80-ssh](https://github.com/yoonsa-ng/orbi-sxr80-ssh).
 - **The speed test ends at the cable.** Over a 1 Gbit/s port it shows about
   940 Mbit/s at most, however fast the satellite link is.
 - **Only the first satellite is speed-tested.**
+- **Not every device says what it is.** Such a one gets a plain icon until you
+  pick a type. Every five minutes Phoniquiti asks all devices, the way a phone
+  looks for a printer; `[identify]` in the settings turns that off.
 
 ## Safety
 

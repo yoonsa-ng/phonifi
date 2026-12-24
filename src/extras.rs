@@ -4,7 +4,7 @@
 
 use crate::api::{Answer, AppState};
 use crate::config::ExtrasConfig;
-use anyhow::{bail, Context};
+use crate::fetch::fetch;
 use axum::extract::State;
 use axum::routing::get;
 use axum::{Json, Router};
@@ -13,15 +13,11 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::TcpStream;
 use tokio::sync::Mutex;
 
 /// Several open pages cost no more than one.
 const FRESH: Duration = Duration::from_secs(15);
 const PRINTER_PATIENCE: Duration = Duration::from_secs(10);
-/// A status is a few hundred bytes. Whatever sends more is no status.
-const LARGEST_ANSWER: u64 = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Host {
@@ -82,7 +78,8 @@ impl Extras {
         let printer = async {
             let url = self.config.printer_status_url.as_deref()?;
             let answer = tokio::time::timeout(PRINTER_PATIENCE, fetch(url)).await;
-            Some(answer.ok().and_then(Result::ok).and_then(|v| read_printer(&v)).unwrap_or_default())
+            let status = answer.ok().and_then(Result::ok).and_then(|text| serde_json::from_str(&text).ok());
+            Some(status.and_then(|v| read_printer(&v)).unwrap_or_default())
         };
         let (host, printer) = tokio::join!(host, printer);
         Seen { host, printer }
@@ -164,38 +161,6 @@ fn read_df(text: &str) -> Option<(u64, u64)> {
 // The printer
 // ---------------------------------------------------------------------------
 
-/// `http://host:port/path` in its three parts. Nothing else is accepted.
-pub fn split_url(url: &str) -> anyhow::Result<(&str, u16, &str)> {
-    let rest = url.strip_prefix("http://").context("must begin with http://")?;
-    let (place, path) = rest.split_at(rest.find('/').unwrap_or(rest.len()));
-    let (host, port) = match place.rsplit_once(':') {
-        Some((host, port)) => (host, port.parse().context("has a port that is no number")?),
-        None => (place, 80),
-    };
-    let plain = |c: char| c.is_ascii_alphanumeric() || ".-_".contains(c);
-    if host.is_empty() || !host.chars().all(plain) || !url.chars().all(|c| c.is_ascii_graphic()) {
-        bail!("must be http://name-or-address:port/path");
-    }
-    Ok((host, port, if path.is_empty() { "/" } else { path }))
-}
-
-/// One small question in the home network. HTTP/1.0, so that the answer comes
-/// in one piece and the connection ends with it.
-async fn fetch(url: &str) -> anyhow::Result<Value> {
-    let (host, port, path) = split_url(url)?;
-    let mut line = TcpStream::connect((host, port)).await?;
-    line.write_all(format!("GET {path} HTTP/1.0\r\nHost: {host}\r\nAccept: application/json\r\n\r\n").as_bytes())
-        .await?;
-    let mut answer = Vec::new();
-    line.take(LARGEST_ANSWER).read_to_end(&mut answer).await?;
-    let answer = String::from_utf8_lossy(&answer);
-    let (head, body) = answer.split_once("\r\n\r\n").context("no answer")?;
-    if head.split_whitespace().nth(1) != Some("200") {
-        bail!("refused");
-    }
-    Ok(serde_json::from_str(body)?)
-}
-
 /// Reads a plain `{state, progress, eta_seconds, filename}`, or what Moonraker
 /// says to `/printer/objects/query?print_stats&display_status`.
 fn read_printer(v: &Value) -> Option<Printer> {
@@ -230,6 +195,7 @@ fn read_printer(v: &Value) -> Option<Printer> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
 
     #[test]
@@ -267,23 +233,6 @@ mod tests {
         }
         let long = read_printer(&json!({"state": "standby", "filename": "x".repeat(5000), "progress": 900})).unwrap();
         assert_eq!((long.file.unwrap().len(), long.progress_pct), (200, None));
-    }
-
-    #[test]
-    fn only_plain_addresses_are_accepted() {
-        assert_eq!(split_url("http://127.0.0.1:8791/status").unwrap(), ("127.0.0.1", 8791, "/status"));
-        assert_eq!(split_url("http://printer").unwrap(), ("printer", 80, "/"));
-        for bad in [
-            "https://printer/",
-            "printer/status",
-            "http:///x",
-            "http://a:b/",
-            "http://u@h/",
-            "http://h/a b",
-            "http://h/\r\nX: y",
-        ] {
-            assert!(split_url(bad).is_err(), "{bad}");
-        }
     }
 
     /// Says `answer` to whoever connects, once per connection.

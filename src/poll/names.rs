@@ -15,9 +15,8 @@ pub struct Names<'a> {
 pub struct Known {
     pub name: String,
     pub source: NameSource,
+    pub hostname: Option<String>,
     pub ip: Option<String>,
-    pub model: Option<String>,
-    pub kind: Option<String>,
 }
 
 impl<'a> Names<'a> {
@@ -33,22 +32,14 @@ impl<'a> Names<'a> {
     pub fn client(&self, mac: &Mac) -> Known {
         let device = self.devices.get(mac);
         let lease = self.leases.get(mac);
-        let (name, source) = if let Some(alias) = text(self.aliases.get(mac)) {
-            (alias, NameSource::Alias)
-        } else if let Some(name) = device.and_then(|d| text(d.name.as_ref())) {
-            (name, NameSource::Router)
-        } else if let Some(name) = lease.and_then(|l| text(l.name.as_ref())) {
-            (name, NameSource::Dhcp)
-        } else {
-            (mac.to_string(), NameSource::Mac)
-        };
-        Known {
-            name,
-            source,
-            ip: lease.map(|l| l.ip.clone()).or_else(|| device?.ip.clone()),
-            model: device.and_then(|d| text(d.model.as_ref())),
-            kind: device.and_then(|d| text(d.kind.as_ref())),
-        }
+        let own = device
+            .and_then(|d| text(d.name.as_ref()))
+            .map(|name| (name, NameSource::Router))
+            .or_else(|| Some((text(lease?.name.as_ref())?, NameSource::Dhcp)));
+        let hostname = own.as_ref().map(|(name, _)| name.clone());
+        let alias = text(self.aliases.get(mac)).map(|name| (name, NameSource::Alias));
+        let (name, source) = alias.or(own).unwrap_or_else(|| (mac.to_string(), NameSource::Mac));
+        Known { name, source, hostname, ip: lease.map(|l| l.ip.clone()).or_else(|| device?.ip.clone()) }
     }
 
     /// `None`: nobody has named it.
@@ -62,7 +53,8 @@ impl<'a> Names<'a> {
     }
 }
 
+/// "localhost" is what a device says that was never given a name.
 fn text(raw: Option<&String>) -> Option<String> {
     let s = raw?.trim();
-    (!s.is_empty() && !s.eq_ignore_ascii_case("unknown")).then(|| s.to_string())
+    (!["", "unknown", "localhost"].iter().any(|n| s.eq_ignore_ascii_case(n))).then(|| s.to_string())
 }

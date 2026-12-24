@@ -2,13 +2,18 @@
 
 mod poll_support;
 
+use phoniquiti::discover::{Clue, Heard};
 use phoniquiti::history::{History, MemoryHistory};
 use phoniquiti::model::*;
 use phoniquiti::poll::Engine;
+use phoniquiti::store::Store;
 use poll_support::*;
 use std::collections::HashMap;
+use std::net::Ipv4Addr;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
+use tokio::sync::watch;
 
 const NONE: [&str; 0] = [];
 
@@ -48,11 +53,7 @@ fn one_list_from_four() {
     ];
     w.poll.devices = vec![
         device(phone(0x31), "Unknown", Link::Wifi, ROUTER),
-        DeviceReport {
-            model: Some("Example Thermostat 2".into()),
-            kind: Some("IoT (Generic)".into()),
-            ..device(unit(0x41), "THERMOSTAT", Link::Wifi, ROUTER)
-        },
+        device(unit(0x41), "THERMOSTAT", Link::Wifi, ROUTER),
         device(unit(0x42), "DESK-PC", Link::Wired, ROUTER),
         device(unit(0x52), "nas", Link::Wired, UPSTAIRS),
         device(UPSTAIRS, "SXS80", Link::Wired, ROUTER),
@@ -84,7 +85,7 @@ fn one_list_from_four() {
     assert_eq!((c.band, c.link, c.satellite), (Some(Band::G24), Link::Wifi, None));
     assert_eq!((c.tx_mbps, c.rx_mbps, c.signal_dbm, c.signal_score), (Some(1201), Some(1080), Some(-70), None));
     assert_eq!((c.connected_s, c.tx_bytes, c.rx_bytes), (Some(1000), Some(5000), Some(700)));
-    assert_eq!((c.model.as_deref(), c.kind.as_deref()), (Some("Example Thermostat 2"), Some("IoT (Generic)")));
+    assert_eq!((c.kind, c.kind_source), (Some(Kind::Thermostat), Some(KindSource::Name)));
     assert_eq!((c.private_mac, client(&s, phone(0x31)).private_mac), (false, true));
 
     let c = client(&s, unit(0x61));
@@ -462,4 +463,82 @@ fn a_router_restart_is_not_an_exodus() {
     w.poll.stations.retain(|s| s.mac != phone(0x31));
     w.steps(60);
     assert_eq!(w.new_events(), ["02:00:5e:00:53:31 left"]);
+}
+
+#[test]
+fn devices_are_what_they_say_or_what_their_names_say() {
+    let mut w = World::new();
+    w.poll.stations.extend([0x31, 0x32, 0x33, 0x34].map(|n| station("ath0", phone(n))));
+    w.poll.devices = vec![
+        device(phone(0x31), "SHELF", Link::Wifi, ROUTER),
+        device(phone(0x32), "localhost", Link::Wifi, ROUTER),
+        device(phone(0x33), "JANES-IPHONE", Link::Wifi, ROUTER),
+    ];
+    let clue = |name: &str, model: &str| Clue { name: Some(name.into()), model: Some(model.into()), ..Clue::default() };
+    let at = |n: u8| Ipv4Addr::new(192, 168, 50, n);
+    let say = |all: Vec<(Ipv4Addr, Clue)>| Arc::new(all.into_iter().collect::<Heard>());
+    let (tx, rx) = watch::channel(say(vec![]));
+    w.engine.listen_to(rx);
+
+    let s = w.step();
+    let kind = |s: &Snapshot, n: u8| (client(s, phone(n)).kind, client(s, phone(n)).kind_source);
+    assert_eq!(kind(&s, 0x31), (None, None));
+    assert_eq!(kind(&s, 0x33), (Some(Kind::Phone), Some(KindSource::Name)));
+    assert_eq!(client(&s, phone(0x32)).name_source, NameSource::Mac, "localhost is no name");
+
+    tx.send_replace(say(vec![
+        (at(0x31), clue("Kitchen", "Example Smart Display")),
+        (at(0x32), clue("Example Soundbar 7", "EX-7")),
+        (at(0x99), clue("Nobody", "Example TV")),
+    ]));
+    let s = w.step();
+    assert_eq!(kind(&s, 0x31), (Some(Kind::Display), Some(KindSource::Announced)));
+    let c = client(&s, phone(0x31));
+    assert_eq!((c.name.as_str(), c.announced_name.as_deref()), ("SHELF", Some("Kitchen")));
+    let c = client(&s, phone(0x32));
+    assert_eq!(
+        (c.name.as_str(), c.name_source, c.kind),
+        ("Example Soundbar 7", NameSource::Announced, Some(Kind::Speaker))
+    );
+
+    // Another device gets the address before the next round. What was said
+    // stays with the one that said it.
+    w.poll.devices[0].ip = None;
+    w.poll
+        .devices
+        .push(DeviceReport { ip: Some(at(0x31).to_string()), ..device(phone(0x34), "NEW", Link::Wifi, ROUTER) });
+    let s = w.step();
+    assert_eq!((kind(&s, 0x31).0, kind(&s, 0x34).0), (Some(Kind::Display), None));
+    // Asleep during the next round, but still the same thing.
+    tx.send_replace(say(vec![]));
+    assert_eq!(kind(&w.step(), 0x31).0, Some(Kind::Display));
+}
+
+#[test]
+fn the_owner_has_the_last_word() {
+    let store = Arc::new(Store::open(Path::new(":memory:")).unwrap());
+    let mut w = World::new();
+    w.engine = Engine::new(&config(""), Default::default(), store.clone(), false);
+    w.poll.stations.push(station("ath0", phone(0x31)));
+    w.poll.devices = vec![device(phone(0x31), "WORK-LAPTOP", Link::Wifi, ROUTER)];
+    w.step();
+    let label = |name: Option<&str>, kind| {
+        assert!(store.set_label(&phone(0x31), Some(name.map(Into::into)), Some(kind), T0).unwrap());
+    };
+    let mut look = || {
+        let s = w.step();
+        let c = client(&s, phone(0x31)).clone();
+        assert_eq!((c.automatic.name.as_str(), c.automatic.kind), ("WORK-LAPTOP", Some(Kind::Laptop)));
+        (c.name, c.name_source, c.kind, c.kind_source)
+    };
+    use {KindSource as K, NameSource as N};
+    label(Some("Jane"), None);
+    assert_eq!(look(), ("Jane".into(), N::Owner, Some(Kind::Laptop), Some(K::Name)));
+    // A name can say what it is. What was picked counts more.
+    label(Some("Hall lamp"), None);
+    assert_eq!(look(), ("Hall lamp".into(), N::Owner, Some(Kind::Light), Some(K::Name)));
+    label(Some("Hall lamp"), Some(Kind::Hub));
+    assert_eq!(look(), ("Hall lamp".into(), N::Owner, Some(Kind::Hub), Some(K::Owner)));
+    label(None, None);
+    assert_eq!(look(), ("WORK-LAPTOP".into(), N::Router, Some(Kind::Laptop), Some(K::Name)));
 }

@@ -10,8 +10,10 @@ mod words;
 pub use rates::{ceiling_mbps, RateWindow};
 
 use crate::config::{Aliases, Config};
+use crate::discover::{Clue, Heard};
 use crate::health::{self, Checks, OutageBook, Tracker, Turn, SLACK_S};
 use crate::history::History;
+use crate::identify::{self, Evidence};
 use crate::model::*;
 use crate::parse::parse_poll;
 use crate::source::{RawPoll, Source, SourceError};
@@ -21,6 +23,7 @@ use names::Names;
 use roster::Roster;
 use std::cmp::Reverse;
 use std::collections::HashMap;
+use std::net::Ipv4Addr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
@@ -58,6 +61,11 @@ pub struct Engine {
     roster: Roster,
     devices: HashMap<Mac, DeviceMemory>,
     devices_noted: Option<Ts>,
+    /// What the devices say about themselves, by address.
+    announcements: Option<watch::Receiver<Arc<Heard>>>,
+    /// The last answers that were read, and what they said, by device.
+    heard: Option<Arc<Heard>>,
+    clues: HashMap<Mac, Clue>,
 }
 
 struct Satellite {
@@ -113,7 +121,15 @@ impl Engine {
             roster: Roster::default(),
             devices: HashMap::new(),
             devices_noted: None,
+            announcements: None,
+            heard: None,
+            clues: HashMap::new(),
         }
+    }
+
+    /// Where to hear what the devices say about themselves.
+    pub fn listen_to(&mut self, announcements: watch::Receiver<Arc<Heard>>) {
+        self.announcements = Some(announcements);
     }
 
     /// The snapshot before the first poll.
@@ -409,10 +425,10 @@ impl Engine {
         let before = self.shown.as_ref().map_or(&[][..], |s| &s.clients);
         for c in &mut clients {
             let Some(old) = before.iter().find(|old| old.mac == c.mac) else { continue };
-            if c.name_source == NameSource::Mac {
-                (c.name, c.name_source) = (old.name.clone(), old.name_source);
+            if c.automatic.name_source == NameSource::Mac {
+                c.automatic = old.automatic.clone();
             }
-            for (new, old) in [(&mut c.ip, &old.ip), (&mut c.model, &old.model), (&mut c.kind, &old.kind)] {
+            for (new, old) in [(&mut c.ip, &old.ip), (&mut c.hostname, &old.hostname)] {
                 *new = new.take().or_else(|| old.clone());
             }
         }
@@ -427,11 +443,61 @@ impl Engine {
             .cloned()
             .collect();
         clients.extend(missing);
-        clients.sort_by_cached_key(|c| (c.name.to_lowercase(), c.mac));
+
+        self.hear(&clients);
+        let labels = self.history.labels();
+        for c in &mut clients {
+            self.identify(c);
+            identify::put_label(c, labels.get(&c.mac));
+        }
+        sort_clients(&mut clients);
 
         self.note_devices(now, &mut clients);
         self.tell_comings_and_goings(now, poll.complete, &clients);
         clients
+    }
+
+    /// Notes which devices gave the newest answers. An answer has only an
+    /// address, and that can belong to another device tomorrow, so each round
+    /// is read once, right away.
+    fn hear(&mut self, clients: &[ClientView]) {
+        let Some(heard) = self.announcements.as_ref().map(|a| a.borrow().clone()) else { return };
+        if self.heard.as_ref().is_some_and(|old| Arc::ptr_eq(old, &heard)) {
+            return;
+        }
+        for c in clients {
+            let ip = c.ip.as_deref().and_then(|ip| ip.parse::<Ipv4Addr>().ok());
+            if let Some(clue) = ip.and_then(|ip| heard.get(&ip)) {
+                let mut clue = clue.clone();
+                // What it said before still holds, unless it says otherwise.
+                if let Some(before) = self.clues.get(&c.mac) {
+                    clue.fill(before);
+                }
+                self.clues.insert(c.mac, clue);
+            }
+        }
+        self.heard = Some(heard);
+    }
+
+    /// What this device is, by all that is known.
+    fn identify(&self, c: &mut ClientView) {
+        let clue = self.clues.get(&c.mac);
+        c.model = clue.and_then(|x| x.model.clone());
+        c.announced_name = clue.and_then(|x| x.name.clone());
+        if let (NameSource::Mac | NameSource::Announced, Some(name)) = (c.automatic.name_source, &c.announced_name) {
+            (c.automatic.name, c.automatic.name_source) = (name.clone(), NameSource::Announced);
+        }
+        let maker = identify::maker(&c.mac);
+        c.maker = maker.map(str::to_string).or_else(|| clue?.maker.clone());
+        let given = c.automatic.name_source == NameSource::Alias;
+        let kind = identify::identify(&Evidence {
+            given_name: given.then_some(c.automatic.name.as_str()),
+            clue,
+            hostname: c.hostname.as_deref(),
+            maker,
+            wired: c.link == Link::Wired,
+        });
+        (c.automatic.kind, c.automatic.kind_source) = kind.unzip();
     }
 
     fn note_devices(&mut self, now: Ts, clients: &mut [ClientView]) {

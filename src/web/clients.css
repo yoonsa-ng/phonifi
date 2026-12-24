@@ -77,3 +77,11 @@
 .device { display: grid; gap: .75rem; }
 .device .note { padding: .5rem .75rem; border-left: 4px solid var(--warning); background: var(--raised); }
 .device .old { opacity: .6; }
+
+.label-form { display: grid; gap: .75rem; }
+.label-form label { display: grid; gap: .3rem; color: var(--soft); }
+/* Smaller text would make a phone zoom in. */
+.label-form input, .label-form select { width: 100%; min-height: 2.75rem; font-size: 1rem; }
+.label-form .offers { display: flex; flex-wrap: wrap; gap: .5rem; }
+.label-form .offers button { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+.label-form p { margin: 0; }

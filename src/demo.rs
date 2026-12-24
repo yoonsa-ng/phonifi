@@ -7,9 +7,11 @@ mod story;
 mod text;
 
 use crate::control::{Commander, NotDone, Order, Sending};
+use crate::discover::{Clue, Heard};
 use crate::history::History;
 use crate::model::{SatState, Ts};
 use crate::source::{RawPoll, Source, SourceError};
+use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex, PoisonError};
 pub use story::Scene;
 use story::Story;
@@ -119,6 +121,17 @@ impl Source for DemoSource {
     async fn poll(&mut self) -> Result<RawPoll, SourceError> {
         self.at(chrono::Utc::now().timestamp())
     }
+}
+
+/// What the fictional devices say when asked what they are.
+pub fn announcements() -> Heard {
+    net::ANNOUNCED
+        .into_iter()
+        .map(|(host, name, model)| {
+            let clue = Clue { name: Some(name.into()), model: Some(model.into()), ..Clue::default() };
+            (Ipv4Addr::new(192, 168, 50, host), clue)
+        })
+        .collect()
 }
 
 /// Fill an empty store with the days before `now`.

@@ -145,19 +145,17 @@ fn devices_and_leases() {
         mac: mac("00:00:5e:00:53:41"),
         ip: some("192.168.50.41"),
         name: some("THERMOSTAT"),
-        model: some("Example Thermostat 2"),
-        kind: some("IoT (Generic)"),
         link: Some(Link::Wifi),
         band: Some(Band::G24),
         unit: Some(mac("00:00:5e:00:53:01")),
     };
     assert_eq!(p.devices[1], thermostat);
     let tv = &p.devices[4];
-    assert_eq!((tv.name.as_ref(), tv.model.as_ref(), tv.kind.as_deref()), (None, None, Some("TV")));
+    assert_eq!(tv.name, None);
     assert_eq!((tv.link, tv.band, tv.unit), (Some(Link::Wired), None, Some(mac("00:00:5e:00:53:10"))));
-    // The satellite stays in; its "Unknown" model does not.
+    // The satellite stays in.
     let satellite = &p.devices[7];
-    assert_eq!((satellite.mac, satellite.model.as_ref()), (mac("00:00:5e:00:53:10"), None));
+    assert_eq!(satellite.mac, mac("00:00:5e:00:53:10"));
     assert_eq!((satellite.link, satellite.band), (Some(Link::Wifi), Some(Band::G5)));
 
     let phone = Lease { mac: mac("02:00:5e:00:53:31"), ip: "192.168.50.31".into(), name: some("PHONE") };

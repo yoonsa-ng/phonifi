@@ -61,25 +61,14 @@ fn snapshot(last_good_poll: Option<Ts>) -> Snapshot {
             client_count: 1,
         }],
         clients: vec![ClientView {
-            mac: mac(0x21),
-            name: "<img src=x onerror=alert(1)>".into(),
-            name_source: NameSource::Dhcp,
-            ip: None,
-            model: None,
-            kind: None,
             satellite: Some(mac(0x10)),
-            link: Link::Wifi,
             band: Some(Band::G5),
             tx_mbps: Some(866),
-            rx_mbps: None,
-            signal_dbm: None,
             signal_score: Some(56),
             connected_s: Some(60),
-            tx_bytes: None,
-            rx_bytes: None,
             is_new: true,
-            private_mac: false,
             first_seen: Some(1_700_000_000),
+            ..ClientView::new(mac(0x21), "<img src=x onerror=alert(1)>".into(), NameSource::Dhcp, Link::Wifi)
         }],
     }
 }
@@ -365,6 +354,7 @@ async fn the_page_and_its_files() {
         ("/app.js".into(), JS),
         ("/app.css".into(), CSS),
         ("/core.js".into(), JS),
+        ("/kinds.js".into(), JS),
     ];
     for panel in ["header", "topology", "backhaul", "clients", "outages", "controls", "extras"] {
         files.extend([(format!("/{panel}.js"), JS), (format!("/{panel}.css"), CSS)]);
@@ -664,4 +654,55 @@ async fn over_a_real_connection() {
     assert!(a.starts_with("HTTP/1.1 413 "), "{a}");
 
     server.abort();
+}
+
+// --- names and types --------------------------------------------------------
+
+#[tokio::test]
+async fn devices_can_be_named_on_the_page() {
+    let n = net();
+    n.store.note_devices(now(), &[mac(0x21)]).unwrap();
+    let line = format!("POST /api/devices/{}/label", mac(0x21));
+    let set = |body: Value| n.send(&line, &[JSON], body.to_string());
+    let device = || async { n.get("/api/state").await.json()["clients"][0].clone() };
+
+    // At once, without waiting for the next poll.
+    assert_eq!(set(json!({"name": "  Desk\u{202e} lamp ", "kind": "3d_printer"})).await.json(), json!({"ok": true}));
+    let c = device().await;
+    assert_eq!((&c["name"], &c["name_source"]), (&json!("Desk lamp"), &json!("owner")));
+    assert_eq!((&c["kind"], &c["kind_source"]), (&json!("3d_printer"), &json!("owner")));
+    assert_eq!(c["automatic"]["name"], json!("<img src=x onerror=alert(1)>"));
+
+    // What is not mentioned stays.
+    set(json!({"kind": null})).await;
+    let c = device().await;
+    assert_eq!((&c["name"], &c["kind"], &c["kind_source"]), (&json!("Desk lamp"), &json!("light"), &json!("name")));
+    set(json!({"name": ""})).await;
+    let c = device().await;
+    assert_eq!((&c["name_source"], &c["kind"], &c["kind_source"]), (&json!("dhcp"), &Value::Null, &Value::Null));
+
+    for bad in ["", "[]", "{}", "{\"name\": 5}", "{\"kind\": \"spaceship\"}", "{\"kind\": 5}", "{\"nmae\": \"x\"}"] {
+        assert_eq!(n.send(&line, &[JSON], bad).await.status, 400, "{bad}");
+    }
+    let stranger = format!("POST /api/devices/{}/label", mac(0x99));
+    n.send(&stranger, &[JSON], r#"{"name": "x"}"#).await.is_error(404, "never seen");
+    n.send("POST /api/devices/lamp/label", &[JSON], "{}").await.is_error(400, "MAC");
+    // Another web page may not do it.
+    let foreign = [JSON, ("origin", "http://example.com")];
+    n.send(&line, &foreign, r#"{"name": "x"}"#).await.is_error(403, "Another web page");
+    n.send(&line, &[("content-type", "text/plain")], r#"{"name": "x"}"#).await.is_error(415, "JSON");
+    assert!(n.store.labels().is_empty());
+}
+
+/// The page has a word and a drawing for everything a device can be.
+#[tokio::test]
+async fn the_page_knows_every_type() {
+    let script = String::from_utf8(net().get("/kinds.js").await.body).unwrap();
+    let table = script.split_once("const KINDS = {").unwrap().1.split_once("\n};").unwrap().0;
+    let on_page: Vec<&str> =
+        table.lines().filter_map(|l| Some(l.strip_prefix("  ")?.split_once(": [")?.0.trim_matches('"'))).collect();
+    let mut in_code: Vec<Value> = Kind::ALL.iter().map(|k| json!(k)).collect();
+    assert_eq!(on_page.len(), in_code.len());
+    in_code.retain(|k| !on_page.contains(&k.as_str().unwrap()));
+    assert!(in_code.is_empty(), "{in_code:?}");
 }

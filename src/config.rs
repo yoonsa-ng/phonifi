@@ -25,6 +25,8 @@ pub struct Config {
     pub controls: ControlsConfig,
     #[serde(default)]
     pub extras: ExtrasConfig,
+    #[serde(default)]
+    pub identify: IdentifyConfig,
     /// Names for satellites, by MAC address.
     #[serde(default)]
     pub satellite_names: HashMap<Mac, String>,
@@ -163,7 +165,7 @@ impl Config {
             }
         }
         if let Some(url) = &c.extras.printer_status_url {
-            crate::extras::split_url(url).context("extras.printer_status_url")?;
+            crate::fetch::split_url(url).context("extras.printer_status_url")?;
         }
         if c.history.keep_days == 0 {
             bail!("history.keep_days must be at least 1");
@@ -201,6 +203,7 @@ impl Config {
             }),
             controls: ControlsConfig { disconnect: true, reboot_satellite: true, reboot_router: true },
             extras: ExtrasConfig::default(),
+            identify: IdentifyConfig::default(),
             satellite_names: HashMap::new(),
             aliases_file: None,
         }
@@ -215,6 +218,21 @@ pub struct ExtrasConfig {
     pub host: bool,
     /// Where a 3D printer's status can be read, as `http://host:port/path`.
     pub printer_status_url: Option<String>,
+}
+
+/// How Phoniquiti finds out what a device is.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct IdentifyConfig {
+    /// Asks all devices, every five minutes. Otherwise only names and
+    /// addresses are used.
+    pub ask_devices: bool,
+}
+
+impl Default for IdentifyConfig {
+    fn default() -> Self {
+        Self { ask_devices: true }
+    }
 }
 
 /// Friendly names by MAC address.

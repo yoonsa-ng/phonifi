@@ -25,8 +25,9 @@ PrivateDevices=true
 # The home network only, enforced by the kernel as well as by Phoniquiti. To
 # use it over a VPN, add the VPN's range in a drop-in:
 #   systemctl edit phoniquiti  ->  [Service] IPAddressAllow=...
+# Multicast is for asking the devices what they are, see [identify].
 IPAddressDeny=any
-IPAddressAllow=localhost link-local 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7
+IPAddressAllow=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 fc00::/7
 
 NoNewPrivileges=true
 CapabilityBoundingSet=

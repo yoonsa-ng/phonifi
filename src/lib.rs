@@ -2,8 +2,8 @@
 //!
 //! ```text
 //! Source ──raw poll──> parse ──RouterPoll──> poll::Engine ──Snapshot──> api
-//! (router or demo)                             │      ▲
-//!                                              ▼      │
+//! (router or demo)                          ▲  │      ▲
+//! discover ──what devices say of themselves─┘  ▼      │
 //!                                           History (SQLite)
 //! ```
 
@@ -11,9 +11,12 @@ pub mod api;
 pub mod config;
 pub mod control;
 pub mod demo;
+pub mod discover;
 pub mod extras;
+pub mod fetch;
 pub mod health;
 pub mod history;
+pub mod identify;
 pub mod model;
 pub mod netguard;
 pub mod parse;

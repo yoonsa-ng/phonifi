@@ -37,9 +37,9 @@ pub fn devices(sections: &Sections, problems: &mut Problems) -> Vec<DeviceReport
         out.push(DeviceReport {
             mac,
             ip: text::ip(row.get("DeviceIP")),
-            name: text::name(row.get("DeviceName")),
-            model: text::name(row.get("DeviceModel")),
-            kind: text::name(row.get("DeviceTypeName")),
+            // It also has a model and a type, but those are guesses, and bad
+            // ones. `identify` does without them.
+            name: text::name(&text::unescape(row.get("DeviceName"))),
             link,
             band,
             unit: row.get("ConnAPMac").parse().ok(),

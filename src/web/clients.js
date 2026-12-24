@@ -1,8 +1,9 @@
 // The devices: the table, and one device's details.
 import {
-  button, chip, el, facts, fmt, has, live, name, onState, openDialog, placeOf, post, signal, svg, toast,
+  button, chip, el, facts, fmt, has, live, name, onState, openDialog, placeOf, post, refresh, signal, svg, toast,
 } from "./core.js";
 import { controlButton } from "./controls.js";
+import { allKinds, kindLabel } from "./kinds.js";
 
 const SIGNAL_WORDS = ["Very weak", "Weak", "Fair", "Good", "Very good"];
 const PRIVATE = "Phones change this address on purpose, so a phone you know can look new again.";
@@ -11,8 +12,6 @@ const PRIVATE = "Phones change this address on purpose, so a phone you know can 
 const known = new Set();
 const isNew = (c) => c.is_new && !known.has(c.mac);
 
-/** The router adds "(Generic)" to most kinds, which says nothing. */
-const kind = (c) => (c.kind || "").replace(/ \(Generic\)$/i, "");
 const linkText = (c) => (c.link === "wired" ? "Cable" : c.band ? `Wi-Fi ${c.band} GHz` : "Wi-Fi");
 
 /** Unchanged text is left alone, so that a selection survives. */
@@ -59,11 +58,25 @@ function changed() {
 // ---------------------------------------------------------------------------
 
 const NAMED_BY = {
-  alias: "your own list of names",
+  owner: "you",
+  alias: "your file of names",
   router: "the router's list of devices",
   dhcp: "the device itself, when it joined",
+  announced: "the device itself",
   mac: "nobody: this is its MAC address",
 };
+
+const KNOWN_BY = {
+  owner: "you picked it",
+  announced: "the device says so",
+  name: "a guess from its name",
+  maker: "a guess from its maker",
+};
+
+/** "Laptop, a guess from its name" */
+const kindText = (c) => (c.kind ? `${kindLabel(c.kind)} (${KNOWN_BY[c.kind_source]})` : "");
+/** Another name of the device, unless it is the one on top. */
+const alsoNamed = (text, c) => (text && text !== c.name ? text : "");
 
 function since(c) {
   const poll = live.state.freshness.last_good_poll;
@@ -83,6 +96,9 @@ function signalText(c) {
 }
 
 const FACTS = [
+  ["Type", kindText],
+  ["Model", (c) => c.model || ""],
+  ["Maker", (c) => c.maker || ""],
   ["Connected to", (c) => placeOf(c)],
   ["Link", linkText],
   ["Signal", signalText],
@@ -91,12 +107,12 @@ const FACTS = [
   ["Connected since", since],
   ["Data to it since then", (c) => fmt.bytes(c.tx_bytes)],
   ["Data from it since then", (c) => fmt.bytes(c.rx_bytes)],
-  ["Kind", kind],
-  ["Model", (c) => c.model || ""],
   ["Address", (c) => c.ip || ""],
   ["MAC address", (c) => c.mac],
   ["First seen", firstSeen],
-  ["Name given by", (c) => NAMED_BY[c.name_source] || ""],
+  ["Named by", (c) => NAMED_BY[c.name_source] || ""],
+  ["Calls itself", (c) => alsoNamed(c.announced_name, c)],
+  ["Name on the network", (c) => alsoNamed(c.hostname, c)],
 ];
 
 function unreported(c) {
@@ -104,7 +120,6 @@ function unreported(c) {
     !has(c.tx_mbps) && !has(c.rx_mbps) && "speed",
     c.link === "wifi" && !signal(c) && "signal",
     !has(c.connected_s) && "connected since when",
-    !c.kind && !c.model && "kind",
     !c.ip && "address",
   ].filter(Boolean);
   return missing.length ? `Not reported: ${missing.join(", ")}.` : "";
@@ -118,6 +133,66 @@ function outdated(c, here) {
   const out = s && ["hung", "down"].includes(s.state);
   const why = out ? `${s.name} is out, and this device with it.` : "This device is no longer connected.";
   return `${why} Below is what was last known.`;
+}
+
+/**
+ * The form for a device's name and type. What the owner leaves as Phoniquiti
+ * found it stays automatic. `done` is called at the end, whatever happened.
+ */
+function labelForm(c, done) {
+  const { name: found, kind: foundKind } = c.automatic;
+  const field = el("input");
+  field.type = "text";
+  field.maxLength = 64;
+  field.autocomplete = "off";
+  field.value = c.name_source === "mac" ? "" : c.name;
+  field.placeholder = found;
+  const automatic = kindLabel(foundKind);
+  const type = el(
+    "select",
+    "",
+    new Option(automatic ? `Automatic (${automatic})` : "Automatic (not known)", ""),
+    ...allKinds().map(([kind, word]) => new Option(word, kind)),
+  );
+  type.value = c.kind_source === "owner" ? c.kind : "";
+
+  // Other names it goes by, to take over with one press.
+  const others = [...new Set([c.announced_name, c.hostname, found])].filter((x) => x && x !== c.name && x !== c.mac);
+  const offers = others.map((x) => button(el("span", "", "Use “", name(x), "”"), () => {
+    field.value = x;
+    field.focus();
+  }, "quiet"));
+
+  const save = el("button", "primary", "Save");
+  const form = el(
+    "form",
+    "label-form",
+    el("label", "", "Name", field),
+    offers.length ? el("div", "offers", ...offers) : null,
+    el("label", "", "Type", type),
+    el("p", "soft", "An empty name brings back the automatic one."),
+    el("div", "buttons", button("Cancel", done, "quiet"), save),
+  );
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (save.disabled) return;
+    save.disabled = true;
+    const typed = field.value.trim();
+    try {
+      await post(`/api/devices/${c.mac}/label`, {
+        name: typed && typed !== found ? typed : null,
+        kind: type.value || null,
+      });
+    } catch (e) {
+      save.disabled = false;
+      toast(`That was not saved. ${e.message}`, "critical");
+      return;
+    }
+    known.add(c.mac);
+    await refresh();
+    done();
+  });
+  return { form, field };
 }
 
 /** Refills the open window, if there is one. */
@@ -139,7 +214,17 @@ export function openDevice(mac) {
   const missing = el("p", "soft");
   const isPrivate = el("p", "soft", `This is a private address. ${PRIVATE}`);
   const know = button("I know it", () => acknowledge([mac]));
-  const buttons = el("div", "buttons", know);
+  const edit = button("Change name or type", () => {
+    const { form, field } = labelForm(c, () => {
+      form.replaceWith(view);
+      update();
+      edit.focus();
+    });
+    view.replaceWith(form);
+    field.focus();
+    field.select();
+  });
+  const buttons = el("div", "buttons", edit, know);
   let control = null;
   let controlFor = null;
 
@@ -166,11 +251,11 @@ export function openDevice(mac) {
       if (next) buttons.append(next);
       [control, controlFor] = [next, place];
     }
-    buttons.hidden = know.hidden && !control;
   };
+  const view = el("div", "device", note, list, missing, isPrivate, buttons);
   const dialog = openDialog({
     title,
-    body: el("div", "device", note, list, missing, isPrivate, buttons),
+    body: el("div", "", view),
     onClose: () => (showWindow = null),
   });
   showWindow = update;
@@ -227,7 +312,8 @@ function compare(a, b) {
 }
 
 function matches(c) {
-  const text = [c.name, c.ip, c.mac, c.kind, c.model].filter(Boolean).join("\n").toLowerCase();
+  const text = [c.name, c.ip, c.mac, kindLabel(c.kind), c.model, c.maker, c.hostname, c.announced_name]
+    .filter(Boolean).join("\n").toLowerCase();
   return choice.text.toLowerCase().split(/\s+/).every((word) => text.includes(word))
     && (!choice.place || (c.satellite || "router") === choice.place)
     && (!choice.link || c.link === choice.link)
@@ -286,7 +372,8 @@ function fillRow(r, c) {
   r.know.setAttribute("aria-label", `I know it: ${c.name}`);
   r.isPrivate.hidden = !c.private_mac;
   r.explain.hidden = !(c.private_mac && isNew(c));
-  put(r.about, [c.name_source === "mac" && "No name known", kind(c) || c.model].filter(Boolean).join(" · "));
+  const about = kindLabel(c.kind) || c.model || c.maker;
+  put(r.about, [c.name_source === "mac" && "No name known", about].filter(Boolean).join(" · "));
   put(r.place, placeOf(c));
   put(r.link, linkText(c));
   const speeds = [c.tx_mbps, c.rx_mbps];
@@ -310,7 +397,7 @@ export function mountClients({ heading, tools, body }) {
   search.type = "search";
   search.placeholder = "Search";
   search.value = choice.text;
-  search.setAttribute("aria-label", "Search devices by name, address, kind or model");
+  search.setAttribute("aria-label", "Search devices by name, address, type, model or maker");
   search.addEventListener("input", () => choose({ text: search.value.trim() }));
   const place = select("Connected to", [], (value) => choose({ place: value }));
   const link = select("Link", [["", "Any link"], ["wifi", "Wi-Fi"], ["wired", "Cable"]], (value) => choose({ link: value }));

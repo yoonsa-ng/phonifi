@@ -61,27 +61,8 @@ fn satellite(address: &str, name: &str, state: SatState) -> SatelliteView {
 }
 
 fn client(address: &str, name: &str, link: Link, satellite: Option<&str>) -> ClientView {
-    ClientView {
-        mac: mac(address),
-        name: name.into(),
-        name_source: NameSource::Router,
-        ip: None,
-        model: None,
-        kind: None,
-        satellite: satellite.map(mac),
-        link,
-        band: None,
-        tx_mbps: None,
-        rx_mbps: None,
-        signal_dbm: None,
-        signal_score: None,
-        connected_s: None,
-        tx_bytes: None,
-        rx_bytes: None,
-        is_new: false,
-        private_mac: false,
-        first_seen: None,
-    }
+    let c = ClientView::new(mac(address), name.into(), NameSource::Router, link);
+    ClientView { satellite: satellite.map(mac), ..c }
 }
 
 /// The last poll is always newer than any button.

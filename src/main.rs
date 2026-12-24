@@ -3,7 +3,9 @@ use clap::Parser;
 use phoniquiti::control::{Commander, Controls};
 use phoniquiti::extras::Extras;
 use phoniquiti::speedtest::{self, SpeedTests};
-use phoniquiti::{api, config, demo, history::History, netguard, poll, router, store::Store, version::VERSION};
+use phoniquiti::{
+    api, config, demo, discover, history::History, netguard, poll, router, store::Store, version::VERSION,
+};
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
@@ -55,7 +57,12 @@ async fn main() -> anyhow::Result<()> {
         demo::seed_history(store.as_ref(), now)?;
         speedtest::seed_demo(&store, now)?;
     }
-    let engine = poll::Engine::new(&cfg, aliases, store.clone() as Arc<dyn History>, args.demo);
+    let mut engine = poll::Engine::new(&cfg, aliases, store.clone() as Arc<dyn History>, args.demo);
+    if args.demo {
+        engine.listen_to(watch::channel(Arc::new(demo::announcements())).1);
+    } else if cfg.identify.ask_devices {
+        engine.listen_to(discover::start(cfg.router.host.clone()));
+    }
     let (tx, rx) = watch::channel(Arc::new(engine.empty(now)));
     let speed = SpeedTests::start(cfg.speedtest.clone(), store.clone(), rx.clone(), args.demo);
     let interval = cfg.router.poll_interval_s;

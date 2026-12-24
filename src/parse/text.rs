@@ -20,6 +20,34 @@ fn invisible(c: char) -> bool {
         || matches!(c, '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
 }
 
+/// `Jane&#39;s &amp; Co` as it was meant. The router and many devices write
+/// names the way a web page would.
+pub fn unescape(raw: &str) -> String {
+    let mut out = String::new();
+    let mut rest = raw;
+    while let Some(at) = rest.find('&') {
+        out.push_str(&rest[..at]);
+        rest = &rest[at..];
+        let code = rest.char_indices().take(10).find(|c| c.1 == ';').map(|c| &rest[1..c.0]);
+        let meant = code.and_then(|code| match code {
+            "amp" => Some('&'),
+            "lt" => Some('<'),
+            "gt" => Some('>'),
+            "quot" => Some('"'),
+            "apos" => Some('\''),
+            _ => {
+                let n = code.strip_prefix('#')?;
+                let n = n.strip_prefix(['x', 'X']).map_or_else(|| n.parse().ok(), |h| u32::from_str_radix(h, 16).ok());
+                char::from_u32(n?)
+            }
+        });
+        let length = meant.and(code).map_or(1, |code| code.len() + 2);
+        out.push(meant.unwrap_or('&'));
+        rest = &rest[length..];
+    }
+    out + rest
+}
+
 pub fn ip(raw: &str) -> Option<String> {
     raw.trim().parse::<IpAddr>().ok().filter(|ip| !ip.is_unspecified()).map(|ip| ip.to_string())
 }
@@ -49,6 +77,22 @@ pub fn band(raw: &str) -> Option<Band> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn web_codes_are_decoded_once() {
+        for (raw, meant) in [
+            ("Jane&#39;s &amp; Co", "Jane's & Co"),
+            ("Mini &#40;2&#41;", "Mini (2)"),
+            ("&#x27;&lt;b&gt;&quot;", "'<b>\""),
+            ("&amp;lt;", "&lt;"),
+            ("Lamps & Blinds", "Lamps & Blinds"),
+            ("&; &# &#; &#99999999; &#xd800; &nope; &", "&; &# &#; &#99999999; &#xd800; &nope; &"),
+            ("書&斎;", "書&斎;"),
+            ("", ""),
+        ] {
+            assert_eq!(unescape(raw), meant, "{raw}");
+        }
+    }
 
     #[test]
     fn names_are_cleaned_and_capped() {

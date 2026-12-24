@@ -99,33 +99,12 @@ impl Scene<'_> {
                 out.push(ClientView { satellite, ..self.client(d.mac, Link::Wired) });
             }
         }
-        out.sort_by_cached_key(|c| (c.name.to_lowercase(), c.mac));
         out
     }
 
     fn client(&self, mac: Mac, link: Link) -> ClientView {
         let known = self.names.client(&mac);
-        ClientView {
-            mac,
-            name: known.name,
-            name_source: known.source,
-            ip: known.ip,
-            model: known.model,
-            kind: known.kind,
-            satellite: None,
-            link,
-            band: None,
-            tx_mbps: None,
-            rx_mbps: None,
-            signal_dbm: None,
-            signal_score: None,
-            connected_s: None,
-            tx_bytes: None,
-            rx_bytes: None,
-            is_new: false,
-            private_mac: mac.is_private(),
-            first_seen: None,
-        }
+        ClientView { hostname: known.hostname, ip: known.ip, ..ClientView::new(mac, known.name, known.source, link) }
     }
 
     fn satellite_client(&self, c: &SatelliteClient) -> ClientView {

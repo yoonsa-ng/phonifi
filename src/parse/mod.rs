@@ -10,7 +10,7 @@ mod satellite;
 mod sections;
 mod stations;
 mod system;
-mod text;
+pub(crate) mod text;
 
 use crate::model::RouterPoll;
 

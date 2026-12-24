@@ -326,3 +326,28 @@ fn damaged_files_are_reported() {
     // A folder is not a file.
     assert!(refused(dir.path()).contains("cannot use the history database"));
 }
+
+#[test]
+fn labels_are_kept() {
+    let (_dir, path) = place();
+    let s = Store::open(&path).unwrap();
+    let name = |n: &str| Some(Some(n.to_string()));
+    assert!(!s.set_label(&mac(0x21), name("Lamp"), None, T0).unwrap(), "never seen");
+    assert!(s.labels().is_empty());
+    s.note_devices(T0, &[mac(0x20)]).unwrap();
+    assert!(s.note_devices(T0 + 2 * DAY, &[mac(0x21), mac(0x22)]).unwrap()[&mac(0x21)].is_new);
+
+    assert!(s.set_label(&mac(0x21), name("Lamp"), None, T0).unwrap());
+    assert!(s.set_label(&mac(0x21), None, Some(Some(Kind::Printer3d)), T0).unwrap());
+    assert!(s.set_label(&mac(0x22), name("Gone"), None, T0).unwrap());
+    assert!(s.set_label(&mac(0x22), Some(None), Some(None), T0).unwrap());
+    let known = s.note_devices(T0 + 2 * DAY, &[mac(0x21)]).unwrap();
+    assert!(!known[&mac(0x21)].is_new, "who names a device knows it");
+    s.prune(T0 + 900 * DAY, 1).unwrap();
+
+    let before = s.labels();
+    assert_eq!(before[&mac(0x21)], Label { name: Some("Lamp".into()), kind: Some(Kind::Printer3d) });
+    assert_eq!(before.len(), 1);
+    drop(s);
+    assert_eq!(Store::open(&path).unwrap().labels(), before);
+}

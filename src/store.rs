@@ -8,13 +8,16 @@ use rusqlite::{params, Connection, ErrorCode, OpenFlags, OptionalExtension, Row,
 use serde::{de::DeserializeOwned, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 /// In order. A database's `user_version` says how many it has had. Never
 /// change one that has shipped; add another.
-const MIGRATIONS: &[&str] =
-    &[include_str!("../migrations/0001_initial.sql"), include_str!("../migrations/0002_speed_and_actions.sql")];
+const MIGRATIONS: &[&str] = &[
+    include_str!("../migrations/0001_initial.sql"),
+    include_str!("../migrations/0002_speed_and_actions.sql"),
+    include_str!("../migrations/0003_labels.sql"),
+];
 
 /// Devices first seen this soon after the first ones are known, not new.
 const SETTLING_S: i64 = 86_400;
@@ -25,6 +28,8 @@ const PRUNE_BATCH: i64 = 500;
 
 pub struct Store {
     conn: Mutex<Connection>,
+    /// A copy of the table: every poll and every open page asks for it.
+    labels: Mutex<Arc<HashMap<Mac, Label>>>,
 }
 
 impl Store {
@@ -39,7 +44,8 @@ impl Store {
             }
         });
         let conn = conn.with_context(|| format!("cannot use the history database {}", path.display()))?;
-        Ok(Store { conn: Mutex::new(conn) })
+        let labels = read_labels(&conn).context("cannot read the names of devices")?;
+        Ok(Store { conn: Mutex::new(conn), labels: Mutex::new(Arc::new(labels)) })
     }
 
     /// A panic elsewhere rolled its transaction back, so the connection is
@@ -107,11 +113,47 @@ impl Store {
 
     /// `false`: no such device.
     pub fn acknowledge(&self, mac: &Mac, now: Ts) -> anyhow::Result<bool> {
-        let n = self.conn().execute(
-            "UPDATE devices SET is_new = 0, acknowledged_at = coalesce(acknowledged_at, ?2) WHERE mac = ?1",
-            params![mac.to_string(), now],
-        )?;
+        let n = self.conn().execute(ACKNOWLEDGE, params![mac.to_string(), now])?;
         Ok(n > 0)
+    }
+
+    /// Sets a device's name, its type or both. The outer `None` leaves it as
+    /// it is, the inner one takes it off. Who labels a device knows it.
+    /// `false`: no such device.
+    pub fn set_label(
+        &self,
+        mac: &Mac,
+        name: Option<Option<String>>,
+        kind: Option<Option<Kind>>,
+        now: Ts,
+    ) -> anyhow::Result<bool> {
+        let mut labels = self.labels.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut label = labels.get(mac).cloned().unwrap_or_default();
+        label.name = name.unwrap_or(label.name);
+        label.kind = kind.unwrap_or(label.kind);
+        let gone = label == Label::default();
+
+        let mut conn = self.conn();
+        let tx = conn.transaction()?;
+        let id = mac.to_string();
+        if !tx.query_row("SELECT EXISTS (SELECT 1 FROM devices WHERE mac = ?1)", [&id], |r| r.get(0))? {
+            return Ok(false);
+        }
+        if gone {
+            tx.execute("DELETE FROM labels WHERE mac = ?1", [&id])?;
+        } else {
+            let kind = label.kind.as_ref().map(to_text).transpose()?;
+            tx.execute("REPLACE INTO labels (mac, name, kind) VALUES (?1, ?2, ?3)", params![id, label.name, kind])?;
+            tx.execute(ACKNOWLEDGE, params![id, now])?;
+        }
+        tx.commit()?;
+        let all = Arc::make_mut(&mut labels);
+        if gone {
+            all.remove(mac);
+        } else {
+            all.insert(*mac, label);
+        }
+        Ok(true)
     }
 
     /// Returns the new row's id.
@@ -352,6 +394,10 @@ impl History for Store {
         Ok(out)
     }
 
+    fn labels(&self) -> Arc<HashMap<Mac, Label>> {
+        self.labels.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
     fn reboot_requested(&self, satellite: &Mac, from: Ts, to: Ts) -> anyhow::Result<bool> {
         Ok(self.conn().query_row(
             "SELECT EXISTS (SELECT 1 FROM actions WHERE at BETWEEN ?2 AND ?3 AND outcome <> 'failed'
@@ -464,6 +510,20 @@ fn migrate(conn: &mut Connection, migrations: &[&str]) -> anyhow::Result<()> {
     }
     Ok(())
 }
+
+fn read_labels(conn: &Connection) -> anyhow::Result<HashMap<Mac, Label>> {
+    let mut q = conn.prepare("SELECT mac, name, kind FROM labels")?;
+    let mut rows = q.query([])?;
+    let mut out = HashMap::new();
+    while let Some(r) = rows.next()? {
+        let kind = r.get::<_, Option<String>>(2)?.map(from_text).transpose()?;
+        out.insert(r.get::<_, String>(0)?.parse()?, Label { name: r.get(1)?, kind });
+    }
+    Ok(out)
+}
+
+const ACKNOWLEDGE: &str =
+    "UPDATE devices SET is_new = 0, acknowledged_at = coalesce(acknowledged_at, ?2) WHERE mac = ?1";
 
 const SELECT_OUTAGE: &str =
     "SELECT id, satellite, kind, started_at, ended_at, aftershocks, dark_s, requested FROM outages";

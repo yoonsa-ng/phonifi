@@ -17,7 +17,7 @@ export const live = { state: null, stale: true };
 const listeners = new Set();
 let answeredAt = 0; // by this device's clock
 let trouble = null; // why the last request failed
-let busy = false;
+let busy = null; // the request under way
 
 /**
  * Calls `fn(state, stale)` now, if there is data, and after every change.
@@ -39,8 +39,13 @@ function call(fn) {
 
 /** Fetch the state now, for example after a change. */
 export async function refresh() {
-  if (busy) return;
-  busy = true;
+  // An answer that is on its way may be from before the change.
+  while (busy) await busy;
+  busy = load();
+  await busy;
+}
+
+async function load() {
   try {
     live.state = await ask("/api/state");
     answeredAt = Date.now();
@@ -48,7 +53,7 @@ export async function refresh() {
   } catch (e) {
     trouble = e.message;
   } finally {
-    busy = false;
+    busy = null;
     judge();
     if (live.state) for (const fn of listeners) call(fn);
   }
@@ -99,7 +104,7 @@ export function every(ms, fn) {
 }
 
 export function start() {
-  every(STATE_EVERY_MS, refresh);
+  every(STATE_EVERY_MS, () => busy || refresh());
   every(1000, () => {
     if (judge() && live.state) for (const fn of listeners) call(fn);
   });

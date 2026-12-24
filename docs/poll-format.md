@@ -87,7 +87,8 @@ similar.
 
 **`@@devices`** fields kept: `DeviceMAC`, `DeviceIP`, `DeviceName`,
 `DeviceTypeName`, `DeviceModel`, `ConnectionInterface`, `ConnAPMac`. The name
-`Unknown` or an empty one means none. The router refreshes this about every 15
+`Unknown` or an empty one means none. The type and the model are the router's
+guesses, and Phoniquiti does not use them. The router refreshes this about every 15
 minutes, so a device can be on a radio's list and not here, or the reverse.
 
 **`@@satlog`** lines, in UTC. Others are ignored:

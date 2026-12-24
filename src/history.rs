@@ -3,7 +3,7 @@
 
 use crate::model::*;
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 pub trait History: Send + Sync {
     /// Add or replace one satellite's minute.
@@ -22,6 +22,11 @@ pub trait History: Send + Sync {
     /// first 24 hours of the database's life count as known; later ones are
     /// new until acknowledged. Returns what is known about each.
     fn note_devices(&self, now: Ts, present: &[Mac]) -> anyhow::Result<HashMap<Mac, DeviceMemory>>;
+
+    /// The owner's own names and types for devices. Asked with every poll.
+    fn labels(&self) -> Arc<HashMap<Mac, Label>> {
+        Arc::default()
+    }
 
     /// Whether the owner asked, in `from..=to`, for a reboot that takes this
     /// satellite down: its own or the router's.

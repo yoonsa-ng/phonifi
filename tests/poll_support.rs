@@ -95,8 +95,6 @@ pub fn device(mac: Mac, name: &str, link: Link, unit: Mac) -> DeviceReport {
         mac,
         ip: Some(format!("192.168.50.{}", mac.0[5])),
         name: Some(name.into()),
-        model: None,
-        kind: None,
         link: Some(link),
         band: None,
         unit: Some(unit),

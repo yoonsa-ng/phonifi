@@ -254,6 +254,15 @@ pub static DEVICES: [Dev; 24] = {
     ]
 };
 
+/// Who answers when all are asked what they are: address, name and model.
+pub const ANNOUNCED: [(u8, &str, &str); 5] = [
+    (23, "Living room", "Example TV 55"),
+    (27, "Kitchen", "Example Speaker Mini"),
+    (29, "Example Printer 100", "Example Printer 100"),
+    (30, "Hall plug", "Example Smart Plug"),
+    (41, "NAS", "Example NAS 4"),
+];
+
 /// The phone that joins in loop `n`. Its address comes round again only after
 /// 160 loops, which is more than three days.
 pub fn new_phone(n: i64, joined: i64) -> Dev {

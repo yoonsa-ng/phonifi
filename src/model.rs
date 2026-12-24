@@ -206,9 +206,6 @@ pub struct DeviceReport {
     pub mac: Mac,
     pub ip: Option<String>,
     pub name: Option<String>,
-    pub model: Option<String>,
-    /// `Smart Phone (Generic)`
-    pub kind: Option<String>,
     pub link: Option<Link>,
     pub band: Option<Band>,
     /// The Orbi unit it is connected to. The router's own MAC or a satellite's.
@@ -360,13 +357,92 @@ pub struct BackhaulView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NameSource {
+    /// Typed on the page.
+    Owner,
     /// The owner's alias file.
     Alias,
     /// The router's device list.
     Router,
     Dhcp,
+    /// What it calls itself when asked.
+    Announced,
     /// Nothing better than the address.
     Mac,
+}
+
+/// What a device is. `src/web/kinds.js` has the words and drawings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Phone,
+    Tablet,
+    Watch,
+    Laptop,
+    Desktop,
+    /// It computes, but its form is unknown.
+    Computer,
+    Server,
+    Storage,
+    Tv,
+    /// A screen that listens, for a shelf or a wall.
+    Display,
+    Speaker,
+    Streamer,
+    Console,
+    Camera,
+    Doorbell,
+    Printer,
+    #[serde(rename = "3d_printer")]
+    Printer3d,
+    Vacuum,
+    Light,
+    Plug,
+    Thermostat,
+    Appliance,
+    Hub,
+    SmartHome,
+    Network,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 25] = {
+        use Kind::*;
+        [
+            Phone, Tablet, Watch, Laptop, Desktop, Computer, Server, Storage, Tv, Display, Speaker, Streamer, Console,
+            Camera, Doorbell, Printer, Printer3d, Vacuum, Light, Plug, Thermostat, Appliance, Hub, SmartHome, Network,
+        ]
+    };
+}
+
+/// How Phoniquiti knows what a device is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum KindSource {
+    /// Picked on the page.
+    Owner,
+    /// The device says so when asked.
+    Announced,
+    /// Its name says so.
+    Name,
+    /// This maker's things are all of that kind.
+    Maker,
+}
+
+/// What the owner says about a device, on the page.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Label {
+    pub name: Option<String>,
+    pub kind: Option<Kind>,
+}
+
+/// What Phoniquiti says about a device by itself: what comes back when the
+/// owner takes a label off.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Automatic {
+    pub name: String,
+    pub name_source: NameSource,
+    pub kind: Option<Kind>,
+    pub kind_source: Option<KindSource>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -374,9 +450,18 @@ pub struct ClientView {
     pub mac: Mac,
     pub name: String,
     pub name_source: NameSource,
-    pub ip: Option<String>,
+    pub kind: Option<Kind>,
+    pub kind_source: Option<KindSource>,
+    pub automatic: Automatic,
+    /// What the device calls itself towards the router.
+    pub hostname: Option<String>,
+    /// What it calls itself when asked, often set in the maker's app.
+    pub announced_name: Option<String>,
+    /// As it says itself.
     pub model: Option<String>,
-    pub kind: Option<String>,
+    /// Who made the device, or at least its network part.
+    pub maker: Option<String>,
+    pub ip: Option<String>,
     /// `None`: connected to the router. Otherwise the satellite's MAC.
     pub satellite: Option<Mac>,
     pub link: Link,
@@ -397,6 +482,43 @@ pub struct ClientView {
     /// Uses a made-up address, so "new" may just be an old phone.
     pub private_mac: bool,
     pub first_seen: Option<Ts>,
+}
+
+impl ClientView {
+    /// A device of which nothing else is known yet.
+    pub fn new(mac: Mac, name: String, name_source: NameSource, link: Link) -> Self {
+        ClientView {
+            mac,
+            name: name.clone(),
+            name_source,
+            kind: None,
+            kind_source: None,
+            automatic: Automatic { name, name_source, kind: None, kind_source: None },
+            hostname: None,
+            announced_name: None,
+            model: None,
+            maker: None,
+            ip: None,
+            satellite: None,
+            link,
+            band: None,
+            tx_mbps: None,
+            rx_mbps: None,
+            signal_dbm: None,
+            signal_score: None,
+            connected_s: None,
+            tx_bytes: None,
+            rx_bytes: None,
+            is_new: false,
+            private_mac: mac.is_private(),
+            first_seen: None,
+        }
+    }
+}
+
+/// The order of every list of devices.
+pub fn sort_clients(clients: &mut [ClientView]) {
+    clients.sort_by_cached_key(|c| (c.name.to_lowercase(), c.mac));
 }
 
 // ---------------------------------------------------------------------------

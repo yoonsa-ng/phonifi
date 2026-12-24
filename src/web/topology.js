@@ -8,6 +8,7 @@ import {
 } from "./core.js";
 import { openDevice } from "./clients.js";
 import { controlButton } from "./controls.js";
+import { kindDrawing, kindLabel } from "./kinds.js";
 
 // ---------------------------------------------------------------------------
 // Drawings
@@ -23,26 +24,6 @@ const UNITS = {
     "M10 15h8a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2h-8a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2z"
     + "M14 20h.1M10 11a5.6 5.6 0 0 1 8 0M6.5 7a10.6 10.6 0 0 1 15 0",
 };
-
-/** The router's words for a kind of device, and a drawing. The first match counts. */
-const KINDS = [
-  [/\bi?phone|smartphone|mobile/i,
-    "M7 2.5h6a1.5 1.5 0 0 1 1.5 1.5v12a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 16V4A1.5 1.5 0 0 1 7 2.5zM9 15h2"],
-  [/tablet|reader/i,
-    "M4.5 2.5h11A1.5 1.5 0 0 1 17 4v12a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 3 16V4a1.5 1.5 0 0 1 1.5-1.5zM8.5 15h3"],
-  [/laptop|notebook|computer/i, "M4.5 4h11v8.5h-11zM1.5 15.5h17"],
-  [/desktop|server|workstation/i, "M6 2.5h8v15H6zM8.5 5.5h3M8.5 8h3M10 14h.1"],
-  [/\btv\b|television/i, "M2 6h16v10.5H2zM6.5 2.5 10 6l3.5-3.5"],
-  [/print|scanner/i, "M6 7V2.5h8V7M6 14H2.5V7h15v7H14M6 11.5h8v6H6z"],
-  [/speaker|audio|sound/i, "M5 2.5h10v15H5zM10 5.7h.1M10 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z"],
-  [/media|stream/i, "M2.5 4.5h15v11h-15zM8.5 7.3v5.4l4.3-2.7z"],
-  [/camera|doorbell/i, "M2.5 5.5h10v9h-10zM12.5 9l5-2.7v7.4l-5-2.7"],
-  [/console|game/i,
-    "M6 5.5h8a4 4 0 0 1 4 4c0 3-1 5-2.5 5S13 12 12 12H8c-1 0-2 2.5-3.5 2.5S2 12.5 2 9.5a4 4 0 0 1 4-4z"
-      + "M6.5 7.5v3M5 9h3M13.5 9h.1"],
-  [/storage|\bnas\b/i, "M3 3h14v6H3zM3 11h14v6H3zM6 6h.1M6 14h.1"],
-];
-const ANY_KIND = "M5.5 3.5h9a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-9a2 2 0 0 1-2-2v-9a2 2 0 0 1 2-2zM7 13h.1M10 13h3";
 
 const ROUND = "M8 1.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13z";
 /** A shape for every state, so that nothing hangs on colour. */
@@ -129,7 +110,7 @@ function makeTile(mac) {
   const label = name("");
   const fresh = el("span", "net-new", "New");
   const words = unseen("");
-  const icon = drawing(20, ANY_KIND, "net-kind");
+  const icon = drawing(20, kindDrawing(), "net-kind");
   const level = bars();
   const cable = plug();
   const press = button("", () => openDevice(mac), "net-device");
@@ -141,11 +122,12 @@ function makeTile(mac) {
     tile.isNew = c.is_new;
     const strength = tile.wifi ? signal(c) : null;
     setText(label, c.name);
-    setAttribute(press, "title", c.name);
+    const kind = kindLabel(c.kind);
+    const said = c.name.toLowerCase().includes(kind.toLowerCase());
+    setAttribute(press, "title", said ? c.name : `${c.name} (${kind})`);
     fresh.hidden = !c.is_new;
     press.classList.toggle("net-is-new", c.is_new);
-    const known = c.kind && KINDS.find(([pattern]) => pattern.test(c.kind));
-    setAttribute(icon.firstChild, "d", known ? known[1] : ANY_KIND);
+    setAttribute(icon.firstChild, "d", kindDrawing(c.kind));
     level.toggleAttribute("hidden", !strength);
     if (strength) setAttribute(level, "class", `net-bars net-level-${strength.level}`);
     cable.toggleAttribute("hidden", tile.wifi);

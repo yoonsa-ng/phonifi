@@ -67,8 +67,9 @@ sudo install -g phoniquiti -m 640 examples/aliases.example.json /etc/phoniquiti/
 
 Edit `/etc/phoniquiti/config.toml`; every setting is explained in it. Set at
 least the router's address and the `[canary]`, a wired device behind the
-satellite that is always on. Remove `[speedtest]` if you don't want it. Put
-your devices' names in `aliases.json`, or make it `{}`.
+satellite that is always on. Remove `[speedtest]` if you don't want it. Make
+`aliases.json` a plain `{}` and name your devices on the page, or list the
+names you already have there. A name typed on the page counts more.
 
 ```sh
 sudo -u phoniquiti phoniquiti --check
