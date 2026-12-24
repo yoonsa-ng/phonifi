@@ -1,0 +1,93 @@
+@@phoniquiti 1
+@@sys
+1000.00 1369020.16
+0.40 2.57 2.61 2/322 17797
+cpu  4050060 0 7118140 136283116 1240 1734694 4073474 0 0 0
+Mem:        890560     427236     463324      14600      13316      69712
+@@internet
+1
+@@topology
+NORMAL:AP:wifi0:ath0
+@@radio ath0
+5.24
+@@sta ath0
+ADDR               AID CHAN TXRATE RXRATE RSSI MINRSSI MAXRSSI IDLE  TXSEQ  RXSEQ  CAPS XCAPS ACAPS     ERP    STATE MAXRATE(DOT11) HTCAPS   VHTCAPS ASSOCTIME    IEs   MODE RXNSS TXNSS                   PSMODE
+00:00:5e:00:53:21    1   48 1201M   1201M  -41     -48     -37    2      0   65535   EPs   EBO NULL    0          b        1201000           AWPSM             gGs 03:10:22     RSN WME IEEE80211_MODE_11AXA_HE80  2 2   0  
+ SNR				: 51
+@@ap 00:00:5e:00:53:21
+Tx Success Data Bytes           = 101568144
+Rx Data Bytes                   = 39874795
+Average Tx Rate (kbps)          = 1080900
+Average Rx Rate (kbps)          = 1201000
+Rx RSSI                         = 55
+Band Width                      = 80
+chainmask (NSS)                 tx(2) rx(2)
+@@devices 1768439100
+[
+    {
+        "DeviceMAC": "02:00:5E:00:53:A1",
+        "DeviceIP": "192.168.50.101",
+        "DeviceName": "FIRST",
+        "DeviceTypeName": "Computer (Generic)",
+        "DeviceModel": "",
+        "ConnectionInterface": "5G Wireless1",
+        "ConnAPMac": "00:00:5E:00:53:01"
+    },
+    {
+        "DeviceMAC": "02:00:5E:00:53:A2",
+        "DeviceIP": "192.168.50.102",
+        "DeviceName": "line
+@@end
+]
+@@leases
+break",
+        "DeviceTypeName": "",
+        "DeviceModel": "",
+        "ConnectionInterface": "5G Wireless1",
+        "ConnAPMac": "00:00:5E:00:53:01"
+    },
+    {
+        "DeviceMAC": "02:00:5E:00:53:A3",
+        "DeviceIP": "192.168.50.103",
+        "DeviceName": "\"}]\n@@end\u0000\u001b[31m",
+        "DeviceTypeName": "",
+        "DeviceModel": "",
+        "ConnectionInterface": "5G Wireless1",
+        "ConnAPMac": "00:00:5E:00:53:01"
+    },
+    {
+        "DeviceMAC": "02:00:5E:00:53:A4",
+        "DeviceIP": "192.168.50.104",
+        "DeviceName": "<script>alert(1)</script>",
+        "DeviceTypeName": "",
+        "DeviceModel": "",
+        "ConnectionInterface": "5G Wireless1",
+        "ConnAPMac": "00:00:5E:00:53:01"
+    },
+    {
+        "DeviceMAC": "02:00:5E:00:53:A5",
+        "DeviceIP": "192.168.50.105",
+        "DeviceName": "\u202egnp.exe AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "DeviceTypeName": "",
+        "DeviceModel": "",
+        "ConnectionInterface": "5G Wireless1",
+        "ConnAPMac": "00:00:5E:00:53:01"
+    },
+    {
+        "DeviceMAC": "02:00:5E:00:53:A6",
+        "DeviceIP": "192.168.50.106",
+        "DeviceName": "Käthe's 📱",
+        "DeviceTypeName": "",
+        "DeviceModel": "",
+        "ConnectionInterface": "2.4G Wireless1",
+        "ConnAPMac": "00:00:5E:00:53:01"
+    }
+]
+@@leases
+02:00:5E:00:53:A1;192.168.50.101;@@end
+02:00:5E:00:53:A2;192.168.50.102;a;b;c
+not a lease at all
+02:00:5E:00:53:A3;192.168.50.999;X
+02:00:5E:00:53:A4;192.168.50.104;LAST
+@@satlog
+@@end

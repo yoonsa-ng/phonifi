@@ -1,0 +1,176 @@
+//! The normal poll, field by field.
+
+use phoniquiti::model::*;
+use phoniquiti::parse::parse_poll;
+
+fn mac(s: &str) -> Mac {
+    s.parse().unwrap()
+}
+
+fn normal() -> RouterPoll {
+    parse_poll(include_bytes!("fixtures/poll-normal.txt"))
+}
+
+fn some(s: &str) -> Option<String> {
+    Some(s.to_string())
+}
+
+#[test]
+fn nothing_is_missing() {
+    let p = normal();
+    assert!(p.complete);
+    assert_eq!(p.problems, Vec::<String>::new());
+    assert_eq!((p.radios.len(), p.stations.len(), p.satellites.len()), (4, 5, 1));
+    assert_eq!((p.satellite_clients.len(), p.devices.len(), p.leases.len(), p.link_events.len()), (4, 8, 4, 2));
+}
+
+#[test]
+fn system_and_internet() {
+    let p = normal();
+    let expected = SystemInfo {
+        uptime_s: Some(384692),
+        load1: Some(2.25),
+        cpu_busy_ticks: Some(4050060 + 7118140 + 1734694 + 4073474),
+        cpu_total_ticks: Some(4050060 + 7118140 + 136283116 + 1240 + 1734694 + 4073474),
+        mem_total_kb: Some(890560),
+        mem_used_kb: Some(427236),
+    };
+    assert_eq!(p.system, expected);
+    assert_eq!(p.internet, Some(true));
+}
+
+#[test]
+fn radios() {
+    let radio = |name: &str, role, mhz| Radio { name: name.into(), role, frequency_mhz: Some(mhz) };
+    let expected = [
+        radio("ath0", RadioRole::Clients, 5240),
+        radio("ath1", RadioRole::Clients, 2462),
+        radio("ath11", RadioRole::Backhaul, 2462),
+        radio("ath2", RadioRole::Backhaul, 5785),
+    ];
+    assert_eq!(normal().radios, expected);
+}
+
+#[test]
+fn stations() {
+    let p = normal();
+    let laptop = Station {
+        radio: "ath0".into(),
+        mac: mac("00:00:5e:00:53:21"),
+        channel: Some(48),
+        rssi_dbm: Some(-41),
+        snr_db: Some(51),
+        streams_tx: Some(2),
+        streams_rx: Some(2),
+        width_mhz: Some(80),
+        mode: some("11AXA_HE80"),
+        connected_s: Some(3 * 3600 + 10 * 60 + 22),
+        idle_s: Some(2),
+        tx_kbps: Some(1080900),
+        rx_kbps: Some(1201000),
+        tx_bytes: Some(101568144),
+        rx_bytes: Some(39874795),
+    };
+    assert_eq!(p.stations[0], laptop);
+
+    // After the repeated header; hours beyond 99; an average rate of 0.
+    let away = &p.stations[2];
+    assert_eq!((away.mac, away.idle_s, away.snr_db), (mac("02:00:5e:00:53:71"), Some(5120), Some(22)));
+    assert_eq!(away.connected_s, Some(121 * 3600 + 9));
+    assert_eq!((away.tx_kbps, away.rx_kbps, away.tx_bytes), (Some(6000), None, Some(0)));
+
+    // Blank columns.
+    let thermostat = &p.stations[3];
+    assert_eq!((thermostat.radio.as_str(), thermostat.channel, thermostat.width_mhz), ("ath1", Some(11), Some(20)));
+    assert_eq!((thermostat.streams_tx, thermostat.streams_rx), (Some(1), Some(1)));
+    assert_eq!(thermostat.connected_s, Some(26 * 3600 + 15 * 60 + 40));
+
+    let satellite = &p.stations[4];
+    assert_eq!((satellite.radio.as_str(), satellite.mac), ("ath2", mac("06:00:5e:00:53:13")));
+    assert_eq!((satellite.streams_tx, satellite.streams_rx), (Some(4), Some(4)));
+    assert_eq!((satellite.tx_kbps, satellite.rx_kbps), (Some(1921600), Some(1921600)));
+}
+
+#[test]
+fn satellite() {
+    let expected = SatelliteReport {
+        mac: mac("00:00:5e:00:53:10"),
+        ip: some("192.168.50.24"),
+        model: some("SXS80"),
+        firmware: some("V4.3.3.200"),
+        status: Some(2),
+        ping_ok: Some(true),
+        ping_ms: Some(1.672),
+    };
+    assert_eq!(normal().satellites, [expected]);
+}
+
+#[test]
+fn satellite_clients() {
+    let p = normal();
+    let wired = SatelliteClient {
+        satellite: mac("00:00:5e:00:53:10"),
+        mac: mac("00:00:5e:00:53:52"),
+        ip: some("192.168.50.50"),
+        link: Link::Wired,
+        band: None,
+        wired_port: Some(1),
+        signal_score: None,
+        connected_s: None,
+        tx_mbps: Some(1000),
+        rx_mbps: Some(1000),
+    };
+    assert_eq!(p.satellite_clients[0], wired);
+    let doorbell = SatelliteClient {
+        mac: mac("00:00:5e:00:53:61"),
+        ip: some("192.168.50.61"),
+        link: Link::Wifi,
+        band: Some(Band::G24),
+        wired_port: None,
+        signal_score: Some(44),
+        connected_s: Some(26 * 3600 + 12 * 60 + 3),
+        tx_mbps: Some(48),
+        rx_mbps: Some(65),
+        ..wired
+    };
+    assert_eq!(p.satellite_clients[2], doorbell);
+    let tablet = &p.satellite_clients[3];
+    assert_eq!((tablet.ip.as_ref(), tablet.band, tablet.connected_s), (None, Some(Band::G5), Some(2110)));
+}
+
+#[test]
+fn devices_and_leases() {
+    let p = normal();
+    let thermostat = DeviceReport {
+        mac: mac("00:00:5e:00:53:41"),
+        ip: some("192.168.50.41"),
+        name: some("THERMOSTAT"),
+        model: some("Example Thermostat 2"),
+        kind: some("IoT (Generic)"),
+        link: Some(Link::Wifi),
+        band: Some(Band::G24),
+        unit: Some(mac("00:00:5e:00:53:01")),
+    };
+    assert_eq!(p.devices[1], thermostat);
+    let tv = &p.devices[4];
+    assert_eq!((tv.name.as_ref(), tv.model.as_ref(), tv.kind.as_deref()), (None, None, Some("TV")));
+    assert_eq!((tv.link, tv.band, tv.unit), (Some(Link::Wired), None, Some(mac("00:00:5e:00:53:10"))));
+    // The satellite stays in; its "Unknown" model does not.
+    let satellite = &p.devices[7];
+    assert_eq!((satellite.mac, satellite.model.as_ref()), (mac("00:00:5e:00:53:10"), None));
+    assert_eq!((satellite.link, satellite.band), (Some(Link::Wifi), Some(Band::G5)));
+
+    let phone = Lease { mac: mac("02:00:5e:00:53:31"), ip: "192.168.50.31".into(), name: some("PHONE") };
+    assert_eq!(p.leases[1], phone);
+    assert_eq!(p.leases[3].name, None);
+}
+
+#[test]
+fn link_events() {
+    let satellite = mac("00:00:5e:00:53:10");
+    let expected = [
+        LinkEvent { at: 1768362346, satellite, kind: LinkEventKind::Lost },
+        LinkEvent { at: 1768363343, satellite, kind: LinkEventKind::Returned },
+    ];
+    assert_eq!(normal().link_events, expected);
+}
