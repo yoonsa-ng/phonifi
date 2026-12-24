@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Phoniquiti status</title>
+<link rel="icon" href="/icon.svg">
+<link rel="stylesheet" href="/status.css">
+<script src="/status.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>Phoniquiti</h1>
+  <span id="version"></span>
+  <span id="demo" class="mark" hidden>made-up demo network</span>
+</header>
+<p id="alert" role="alert" hidden></p>
+<p id="fresh">Loading…</p>
+<noscript><p>This page needs JavaScript.</p></noscript>
+<main id="main" hidden>
+  <section>
+    <h2>Router</h2>
+    <p id="router"></p>
+  </section>
+  <section>
+    <h2>Satellites</h2>
+    <div id="satellites"></div>
+  </section>
+  <section>
+    <h2>Devices <span id="count"></span></h2>
+    <p id="trouble" role="status" hidden></p>
+    <table>
+      <thead>
+        <tr><th>Name</th><th>Connected to</th><th>Link</th><th>Speed to / from it</th><th>Signal</th><th>For</th></tr>
+      </thead>
+      <tbody id="clients"></tbody>
+    </table>
+  </section>
+  <section>
+    <h2>Last outages</h2>
+    <ul id="outages"></ul>
+  </section>
+  <section>
+    <h2>Last events</h2>
+    <ul id="events"></ul>
+  </section>
+</main>
+</body>
+</html>

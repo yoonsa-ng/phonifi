@@ -46,6 +46,8 @@ report "MAC addresses outside the documentation range" "$macs"
 ips=$(grep -E '(^|[^0-9.])10\.0\.[01]\.[0-9]+|(^|[^0-9.])192\.168\.[0-9]+\.[0-9]+|(^|[^0-9.])100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+' "$tmp" |
   sed -E 's/192\.168\.(50|1)\.[0-9]+//g; s/192\.168\.0\.0//g; s/100\.64\.0\.0//g; s/100\.127\.255\.25[0-9]//g; s/10\.0\.0\.0\/8//g' |
   grep -E '(^|[^0-9.])10\.0\.[01]\.[0-9]+|192\.168\.[0-9]+\.[0-9]+|(^|[^0-9.])100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+')
+# These two test the address rules themselves. The private list still covers them.
+ips=$(printf '%s' "$ips" | grep -vE '^([0-9a-f]+ )?(src/netguard|tests/api_http)\.rs ')
 report "home or VPN addresses that look real" "$ips"
 
 report "private keys or tokens" "$(grep -E -- '-----BEGIN [A-Z ]*PRIVATE KEY-----|(^|[^A-Za-z0-9])(sk-[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})|ssh-(ed25519|rsa) AAAA[A-Za-z0-9+/]{40,}' "$tmp")"

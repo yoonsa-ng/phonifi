@@ -1,52 +1,418 @@
-//! SQLite history. LANE C.
+//! SQLite history. It lives on an SD card, so it writes little and rarely
+//! waits for the card: a power cut may cost the last minutes, not the file.
 
 use crate::history::History;
 use crate::model::*;
+use anyhow::{bail, Context};
+use rusqlite::{params, Connection, ErrorCode, OpenFlags, OptionalExtension, Row, ToSql};
+use serde::{de::DeserializeOwned, Serialize};
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
-pub struct Store {}
+/// In order. A database's `user_version` says how many it has had. Never
+/// change one that has shipped; add another.
+const MIGRATIONS: &[&str] = &[include_str!("../migrations/0001_initial.sql")];
+
+/// Devices first seen this soon after the first ones are known, not new.
+const SETTLING_S: i64 = 86_400;
+/// How far `last_seen` may lag, to spare the card.
+const LAST_SEEN_EVERY_S: u64 = 600;
+/// Rows deleted in one go, so nobody waits long for the lock.
+const PRUNE_BATCH: i64 = 500;
+
+pub struct Store {
+    conn: Mutex<Connection>,
+}
 
 impl Store {
     /// `:memory:` keeps everything in memory.
-    pub fn open(_path: &Path) -> anyhow::Result<Store> {
-        Ok(Store {})
+    pub fn open(path: &Path) -> anyhow::Result<Store> {
+        let conn = connect(path).map_err(|e| {
+            let code = e.downcast_ref::<rusqlite::Error>().and_then(|e| e.sqlite_error_code());
+            if matches!(code, Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)) {
+                e.context("it is damaged or not a database; move it away and Phoniquiti will start a new one")
+            } else {
+                e
+            }
+        });
+        let conn = conn.with_context(|| format!("cannot use the history database {}", path.display()))?;
+        Ok(Store { conn: Mutex::new(conn) })
     }
+
+    /// A panic elsewhere rolled its transaction back, so the connection is
+    /// still good.
+    fn conn(&self) -> MutexGuard<'_, Connection> {
+        self.conn.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     /// Minutes with `from <= ts < to`, oldest first.
-    pub fn minutes(&self, _satellite: &Mac, _from: Ts, _to: Ts) -> anyhow::Result<Vec<BackhaulMinute>> {
-        Ok(vec![])
+    pub fn minutes(&self, satellite: &Mac, from: Ts, to: Ts) -> anyhow::Result<Vec<BackhaulMinute>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached(
+            "SELECT ts, state, tx_min, tx_avg, tx_max, rx_min, rx_avg, rx_max,
+                    rssi_min, rssi_avg, rssi_max, snr_min, snr_avg, snr_max, samples
+             FROM minutes WHERE satellite = ?1 AND ts >= ?2 AND ts < ?3 ORDER BY ts",
+        )?;
+        let mut rows = q.query(params![satellite.to_string(), from, to])?;
+        let mut out = vec![];
+        while let Some(r) = rows.next()? {
+            out.push(BackhaulMinute {
+                ts: r.get(0)?,
+                satellite: *satellite,
+                state: from_text(r.get(1)?)?,
+                tx_mbps: min_avg_max(r, 2)?,
+                rx_mbps: min_avg_max(r, 5)?,
+                rssi_dbm: min_avg_max(r, 8)?,
+                snr_db: min_avg_max(r, 11)?,
+                samples: r.get(14)?,
+            });
+        }
+        Ok(out)
     }
+
     /// Outages that were still going at or after `from`, newest first.
-    pub fn outages(&self, _from: Ts) -> anyhow::Result<Vec<Outage>> {
-        Ok(vec![])
+    pub fn outages(&self, from: Ts) -> anyhow::Result<Vec<Outage>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached(&format!(
+            "{SELECT_OUTAGE} WHERE ended_at IS NULL OR ended_at >= ?1 ORDER BY started_at DESC, id DESC"
+        ))?;
+        let mut rows = q.query([from])?;
+        let mut out = vec![];
+        while let Some(r) = rows.next()? {
+            out.push(outage(r)?);
+        }
+        Ok(out)
     }
+
     /// Newest first.
-    pub fn events(&self, _limit: u32) -> anyhow::Result<Vec<Event>> {
-        Ok(vec![])
+    pub fn events(&self, limit: u32) -> anyhow::Result<Vec<Event>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached("SELECT at, kind, mac, text FROM events ORDER BY at DESC, id DESC LIMIT ?1")?;
+        let mut rows = q.query([limit])?;
+        let mut out = vec![];
+        while let Some(r) = rows.next()? {
+            let mac: Option<String> = r.get(2)?;
+            out.push(Event {
+                at: r.get(0)?,
+                kind: from_text(r.get(1)?)?,
+                mac: mac.map(|m| m.parse()).transpose()?,
+                text: r.get(3)?,
+            });
+        }
+        Ok(out)
     }
+
     /// `false`: no such device.
-    pub fn acknowledge(&self, _mac: &Mac, _now: Ts) -> anyhow::Result<bool> {
-        Ok(false)
+    pub fn acknowledge(&self, mac: &Mac, now: Ts) -> anyhow::Result<bool> {
+        let n = self.conn().execute(
+            "UPDATE devices SET is_new = 0, acknowledged_at = coalesce(acknowledged_at, ?2) WHERE mac = ?1",
+            params![mac.to_string(), now],
+        )?;
+        Ok(n > 0)
+    }
+
+    /// Repeats a delete that ends in `LIMIT ?1` until nothing is left,
+    /// letting others at the database in between.
+    fn delete_all(&self, sql: &str, args: &[&dyn ToSql]) -> anyhow::Result<()> {
+        let args: Vec<&dyn ToSql> = std::iter::once(&PRUNE_BATCH as &dyn ToSql).chain(args.iter().copied()).collect();
+        while self.conn().prepare_cached(sql)?.execute(&args[..])? > 0 {
+            std::thread::yield_now();
+        }
+        Ok(())
     }
 }
 
 impl History for Store {
-    fn record_minute(&self, _m: &BackhaulMinute) -> anyhow::Result<()> {
+    fn record_minute(&self, m: &BackhaulMinute) -> anyhow::Result<()> {
+        let (sat, state) = (m.satellite.to_string(), to_text(&m.state)?);
+        let mut args: Vec<&dyn ToSql> = vec![&sat, &m.ts, &state];
+        for v in [&m.tx_mbps, &m.rx_mbps, &m.rssi_dbm, &m.snr_db] {
+            match v {
+                Some(v) => args.extend([&v.min as &dyn ToSql, &v.avg, &v.max]),
+                None => args.extend([&rusqlite::types::Null as &dyn ToSql; 3]),
+            }
+        }
+        args.push(&m.samples);
+        self.conn()
+            .prepare_cached(
+                "INSERT OR REPLACE INTO minutes (satellite, ts, state, tx_min, tx_avg, tx_max, rx_min, rx_avg, rx_max,
+                     rssi_min, rssi_avg, rssi_max, snr_min, snr_avg, snr_max, samples)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)",
+            )?
+            .execute(&args[..])?;
         Ok(())
     }
-    fn save_outage(&self, _o: &Outage) -> anyhow::Result<i64> {
-        Ok(1)
+
+    fn save_outage(&self, o: &Outage) -> anyhow::Result<i64> {
+        let (sat, kind) = (o.satellite.to_string(), to_text(&o.kind)?);
+        let conn = self.conn();
+        if o.id == 0 {
+            conn.execute(
+                "INSERT INTO outages (satellite, kind, started_at, ended_at, aftershocks, dark_s, requested)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![sat, kind, o.started_at, o.ended_at, o.aftershocks, o.dark_s, o.requested],
+            )?;
+            return Ok(conn.last_insert_rowid());
+        }
+        let n = conn.execute(
+            "UPDATE outages SET satellite = ?2, kind = ?3, started_at = ?4, ended_at = ?5, aftershocks = ?6,
+                 dark_s = ?7, requested = ?8 WHERE id = ?1",
+            params![o.id, sat, kind, o.started_at, o.ended_at, o.aftershocks, o.dark_s, o.requested],
+        )?;
+        if n == 0 {
+            bail!("no outage {}", o.id);
+        }
+        Ok(o.id)
     }
-    fn last_outage(&self, _satellite: &Mac) -> anyhow::Result<Option<Outage>> {
-        Ok(None)
+
+    fn last_outage(&self, satellite: &Mac) -> anyhow::Result<Option<Outage>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached(&format!(
+            "{SELECT_OUTAGE} WHERE satellite = ?1 ORDER BY started_at DESC, id DESC LIMIT 1"
+        ))?;
+        let mut rows = q.query([satellite.to_string()])?;
+        rows.next()?.map(outage).transpose()
     }
-    fn record_event(&self, _e: &Event) -> anyhow::Result<()> {
+
+    fn record_event(&self, e: &Event) -> anyhow::Result<()> {
+        self.conn()
+            .prepare_cached("INSERT INTO events (at, kind, mac, text) VALUES (?1, ?2, ?3, ?4)")?
+            .execute(params![e.at, to_text(&e.kind)?, e.mac.map(|m| m.to_string()), e.text])?;
         Ok(())
     }
-    fn note_devices(&self, _now: Ts, _present: &[Mac]) -> anyhow::Result<HashMap<Mac, DeviceMemory>> {
-        Ok(HashMap::new())
+
+    fn note_devices(&self, now: Ts, present: &[Mac]) -> anyhow::Result<HashMap<Mac, DeviceMemory>> {
+        let mut conn = self.conn();
+        // Writes nothing to the card unless a statement below does.
+        let tx = conn.transaction()?;
+        let mut out = HashMap::new();
+        {
+            // When devices were first noted, not when the file was made: the
+            // demo's history starts in the past.
+            let created: Option<Ts> = tx
+                .prepare_cached("SELECT value FROM meta WHERE key = 'created_at'")?
+                .query_row([], |r| r.get(0))
+                .optional()?;
+            let created = match created {
+                Some(t) => t,
+                None => {
+                    tx.execute("INSERT INTO meta (key, value) VALUES ('created_at', ?1)", [now])?;
+                    now
+                }
+            };
+            let mut find = tx.prepare_cached("SELECT first_seen, is_new, last_seen FROM devices WHERE mac = ?1")?;
+            let mut add =
+                tx.prepare_cached("INSERT INTO devices (mac, first_seen, last_seen, is_new) VALUES (?1, ?2, ?2, ?3)")?;
+            let mut touch = tx.prepare_cached("UPDATE devices SET last_seen = ?2 WHERE mac = ?1")?;
+            for m in present {
+                let mac = m.to_string();
+                let known = find
+                    .query_row([&mac], |r| {
+                        Ok((DeviceMemory { first_seen: r.get(0)?, is_new: r.get(1)? }, r.get::<_, Ts>(2)?))
+                    })
+                    .optional()?;
+                let memory = match known {
+                    Some((d, last_seen)) => {
+                        if now.abs_diff(last_seen) >= LAST_SEEN_EVERY_S {
+                            touch.execute(params![mac, now])?;
+                        }
+                        d
+                    }
+                    None => {
+                        let d = DeviceMemory { first_seen: now, is_new: now - created >= SETTLING_S };
+                        add.execute(params![mac, now, d.is_new])?;
+                        d
+                    }
+                };
+                out.insert(*m, memory);
+            }
+        }
+        tx.commit()?;
+        Ok(out)
     }
-    fn prune(&self, _now: Ts, _days: u32) -> anyhow::Result<()> {
-        Ok(())
+
+    fn prune(&self, now: Ts, days: u32) -> anyhow::Result<()> {
+        let cut = now - i64::from(days) * 86_400;
+        let satellites: Vec<String> = {
+            let conn = self.conn();
+            let mut q = conn.prepare("SELECT DISTINCT satellite FROM minutes")?;
+            let all = q.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            all
+        };
+        for s in &satellites {
+            self.delete_all(
+                "DELETE FROM minutes WHERE satellite = ?3 AND ts IN
+                     (SELECT ts FROM minutes WHERE satellite = ?3 AND ts < ?2 LIMIT ?1)",
+                &[&cut, s],
+            )?;
+        }
+        self.delete_all("DELETE FROM events WHERE id IN (SELECT id FROM events WHERE at < ?2 LIMIT ?1)", &[&cut])?;
+        self.delete_all(
+            "DELETE FROM outages WHERE id IN (SELECT id FROM outages WHERE ended_at < ?2 LIMIT ?1)",
+            &[&cut],
+        )
+    }
+}
+
+fn connect(path: &Path) -> anyhow::Result<Connection> {
+    let in_memory = path == Path::new(":memory:");
+    if !in_memory {
+        make_private(path)?;
+    }
+    let flags = OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_CREATE | OpenFlags::SQLITE_OPEN_NO_MUTEX;
+    let mut conn = Connection::open_with_flags(path, flags)?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    // Before anything that writes: a newer version's file must stay as it is.
+    check_version(&conn, MIGRATIONS.len())?;
+    if !in_memory {
+        // SD cards go bad. Better to hear it now than to record nothing.
+        let health: String = conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
+        if health != "ok" {
+            bail!("it is damaged ({health}); move it away and Phoniquiti will start a new one");
+        }
+        conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
+    }
+    conn.pragma_update(None, "synchronous", "NORMAL")?;
+    // About 4 MB: a few hours of history between two rounds of real writing.
+    conn.query_row("PRAGMA wal_autocheckpoint = 1000", [], |_| Ok(()))?;
+    conn.pragma_update(None, "temp_store", "MEMORY")?;
+    migrate(&mut conn, MIGRATIONS)?;
+    Ok(conn)
+}
+
+/// Creates the file, and its folder if missing, for this user only: the
+/// history says who was at home and when. SQLite gives its side files the
+/// same permissions.
+fn make_private(path: &Path) -> std::io::Result<()> {
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        let mut folder = std::fs::DirBuilder::new();
+        folder.recursive(true);
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut folder, 0o700);
+        folder.create(dir)?;
+    }
+    let mut how = std::fs::OpenOptions::new();
+    how.append(true).create(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut how, 0o600);
+    let _file = how.open(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if _file.metadata()?.permissions().mode() & 0o077 != 0 {
+            _file.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+        }
+    }
+    Ok(())
+}
+
+/// How many migrations the database has had. Reads only.
+fn check_version(conn: &Connection, known: usize) -> anyhow::Result<usize> {
+    let has: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    let has = usize::try_from(has).context("it is not a Phoniquiti database")?;
+    if has > known {
+        bail!("it was written by a newer version of Phoniquiti (format {has}, this one knows {known}); update Phoniquiti or use another file");
+    }
+    let tables: i64 = conn.query_row("SELECT count(*) FROM sqlite_schema", [], |r| r.get(0))?;
+    if has == 0 && tables > 0 {
+        bail!("it belongs to another program");
+    }
+    Ok(has)
+}
+
+fn migrate(conn: &mut Connection, migrations: &[&str]) -> anyhow::Result<()> {
+    let has = check_version(conn, migrations.len())?;
+    for (n, sql) in migrations.iter().enumerate().skip(has) {
+        let tx = conn.transaction()?;
+        tx.execute_batch(sql).with_context(|| format!("migration {}", n + 1))?;
+        tx.pragma_update(None, "user_version", n as i64 + 1)?;
+        tx.commit()?;
+    }
+    Ok(())
+}
+
+const SELECT_OUTAGE: &str =
+    "SELECT id, satellite, kind, started_at, ended_at, aftershocks, dark_s, requested FROM outages";
+
+fn outage(r: &Row) -> anyhow::Result<Outage> {
+    Ok(Outage {
+        id: r.get(0)?,
+        satellite: r.get::<_, String>(1)?.parse()?,
+        kind: from_text(r.get(2)?)?,
+        started_at: r.get(3)?,
+        ended_at: r.get(4)?,
+        aftershocks: r.get(5)?,
+        dark_s: r.get(6)?,
+        requested: r.get(7)?,
+    })
+}
+
+fn min_avg_max(r: &Row, first: usize) -> rusqlite::Result<Option<MinAvgMax>> {
+    let (min, avg, max) = (r.get(first)?, r.get(first + 1)?, r.get(first + 2)?);
+    Ok(match (min, avg, max) {
+        (Some(min), Some(avg), Some(max)) => Some(MinAvgMax { min, avg, max }),
+        _ => None,
+    })
+}
+
+/// States and event kinds are stored under the names the API uses.
+fn to_text<T: Serialize>(v: &T) -> anyhow::Result<String> {
+    Ok(serde_json::from_value(serde_json::to_value(v)?)?)
+}
+
+fn from_text<T: DeserializeOwned>(s: String) -> anyhow::Result<T> {
+    Ok(serde_json::from_value(s.into())?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn version(c: &Connection) -> i64 {
+        c.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_failed_migration_leaves_no_trace() {
+        let mut c = Connection::open_in_memory().unwrap();
+        let first = "CREATE TABLE a (x);";
+        let e = migrate(&mut c, &[first, "CREATE TABLE b (x); CREATE TABLE a (x);"]).unwrap_err();
+        assert!(format!("{e:#}").contains("migration 2"), "{e:#}");
+        assert_eq!(version(&c), 1);
+        // Corrected, it carries on from where it stopped.
+        migrate(&mut c, &[first, "CREATE TABLE b (x);"]).unwrap();
+        assert_eq!(version(&c), 2);
+    }
+
+    #[test]
+    fn last_seen_is_written_every_ten_minutes_at_most() {
+        let s = Store::open(Path::new(":memory:")).unwrap();
+        let m: Mac = "00:00:5e:00:53:21".parse().unwrap();
+        let writes = || s.conn().query_row("SELECT total_changes()", [], |r| r.get::<_, i64>(0)).unwrap();
+        s.note_devices(1000, &[m]).unwrap();
+        let before = writes();
+        for t in (1010..1600).step_by(10) {
+            s.note_devices(t, &[m, m]).unwrap();
+        }
+        assert_eq!(writes(), before);
+        s.note_devices(1600, &[m]).unwrap();
+        s.note_devices(1610, &[m]).unwrap();
+        assert_eq!(writes(), before + 1);
+    }
+
+    #[test]
+    fn the_file_is_set_up_for_an_sd_card() {
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::open(&dir.path().join("h.db")).unwrap();
+        let c = s.conn();
+        let text = |q: &str| c.query_row(q, [], |r| r.get::<_, String>(0)).unwrap();
+        let number = |q: &str| c.query_row(q, [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(text("PRAGMA journal_mode"), "wal");
+        assert_eq!(number("PRAGMA synchronous"), 1);
+        assert_eq!(number("PRAGMA busy_timeout"), 5000);
+        assert_eq!(number("PRAGMA wal_autocheckpoint"), 1000);
+        assert_eq!(version(&c), MIGRATIONS.len() as i64);
     }
 }

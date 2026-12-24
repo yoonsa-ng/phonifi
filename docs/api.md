@@ -54,7 +54,7 @@ first. `hours` is 1 to 720. More than 1500 points are merged into equal steps
 `samples`, worst state. Minutes without data are left out, not filled in.
 
 ### `GET /api/outages?days=30`
-`{"outages": [Outage, ...]}`, newest first. `ended_at` is null while it lasts.
+`days` is 1 to 3650. `{"outages": [Outage, ...]}`, newest first. `ended_at` is null while it lasts.
 
 ### `GET /api/events?limit=100`
 `{"events": [Event, ...]}`, newest first. `limit` is 1 to 500.
@@ -69,8 +69,9 @@ Body `{}`. Removes the "new" badge. `200 {"ok": true}`, or `404` for a device
 never seen. The badge disappears with the next poll.
 
 ## Errors
-`{"ok": false, "error": "a sentence for the owner"}` with 400, 403, 404, 413,
-415, 421 or 500. 403: the caller's address is not allowed. 421: the page was
+`{"ok": false, "error": "a sentence for the owner"}` with 400, 403, 404, 405,
+413, 415, 421 or 500. 403: the caller's address is not allowed, or a write came
+from another web page. 421: the page was
 opened under a name that is not this server's, or came through a proxy.
 
 ## Reserved for later

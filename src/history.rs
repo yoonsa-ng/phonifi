@@ -52,7 +52,7 @@ impl History for MemoryHistory {
     fn save_outage(&self, o: &Outage) -> anyhow::Result<i64> {
         let mut i = self.inner.lock().unwrap();
         if o.id == 0 {
-            let id = i.outages.len() as i64 + 1;
+            let id = i.outages.iter().map(|o| o.id).max().unwrap_or(0) + 1;
             i.outages.push(Outage { id, ..o.clone() });
             return Ok(id);
         }

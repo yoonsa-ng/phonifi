@@ -1,0 +1,638 @@
+//! The web API, request by request.
+
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::{HeaderMap, Request, StatusCode};
+use axum::Router;
+use http_body_util::BodyExt;
+use phoniquiti::api::{router, AppState};
+use phoniquiti::config::ServerConfig;
+use phoniquiti::history::History;
+use phoniquiti::model::*;
+use phoniquiti::store::Store;
+use serde_json::{json, Value};
+use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::sync::watch;
+use tower::ServiceExt;
+
+const SATELLITE: &str = "00:00:5e:00:53:10";
+const DAY: i64 = 86_400;
+
+fn mac(n: u8) -> Mac {
+    Mac([0x00, 0x00, 0x5e, 0x00, 0x53, n])
+}
+
+fn now() -> Ts {
+    chrono::Utc::now().timestamp()
+}
+
+fn snapshot(last_good_poll: Option<Ts>) -> Snapshot {
+    Snapshot {
+        version: "0.0.0.1",
+        demo: false,
+        // What a poller that got stuck right after a good poll left behind.
+        freshness: Freshness {
+            now: 1,
+            last_good_poll,
+            age_s: Some(0),
+            stale: false,
+            stale_after_s: 30,
+            error: Some("The router did not answer.".into()),
+            problems: vec!["ports".into()],
+        },
+        router: RouterView { reachable: true, internet: Some(true), load1: Some(2.4), ..Default::default() },
+        satellites: vec![SatelliteView {
+            mac: mac(0x10),
+            name: "Upstairs".into(),
+            ip: Some("192.168.50.24".into()),
+            model: None,
+            firmware: None,
+            state: SatState::Degraded,
+            since: Some(1_700_000_000),
+            failing: vec![Check::Canary],
+            ping_ms: Some(1.7),
+            backhaul: None,
+            client_count: 1,
+        }],
+        clients: vec![ClientView {
+            mac: mac(0x21),
+            name: "<img src=x onerror=alert(1)>".into(),
+            name_source: NameSource::Dhcp,
+            ip: None,
+            model: None,
+            kind: None,
+            satellite: Some(mac(0x10)),
+            link: Link::Wifi,
+            band: Some(Band::G5),
+            tx_mbps: Some(866),
+            rx_mbps: None,
+            signal_dbm: None,
+            signal_score: Some(56),
+            connected_s: Some(60),
+            tx_bytes: None,
+            rx_bytes: None,
+            is_new: true,
+            private_mac: false,
+            first_seen: Some(1_700_000_000),
+        }],
+    }
+}
+
+struct Net {
+    app: Router,
+    store: Arc<Store>,
+    live: watch::Sender<Arc<Snapshot>>,
+}
+
+fn net_with(server: ServerConfig) -> Net {
+    let store = Arc::new(Store::open(Path::new(":memory:")).unwrap());
+    let (live, rx) = watch::channel(Arc::new(snapshot(Some(now() - 5))));
+    let app = router(AppState { live: rx, store: store.clone(), server: Arc::new(server) }).unwrap();
+    Net { app, store, live }
+}
+
+fn net() -> Net {
+    net_with(ServerConfig::default())
+}
+
+struct Reply {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
+
+impl Reply {
+    fn json(&self) -> Value {
+        assert_eq!(self.headers["content-type"], "application/json");
+        serde_json::from_slice(&self.body).unwrap()
+    }
+    /// An error in the documented shape, saying `word`.
+    #[track_caller]
+    fn is_error(&self, status: u16, word: &str) {
+        let v = self.json();
+        assert_eq!((self.status.as_u16(), &v["ok"]), (status, &json!(false)), "{v}");
+        assert!(v["error"].as_str().unwrap().contains(word), "{v}");
+        assert_eq!(v.as_object().unwrap().len(), 2);
+    }
+}
+
+impl Net {
+    /// A request from a phone at home. It has a good Host unless `headers`
+    /// say otherwise; an empty value leaves the header out.
+    async fn send(&self, line: &str, headers: &[(&str, &str)], body: impl Into<Body>) -> Reply {
+        self.send_from("192.168.50.77", line, headers, body).await
+    }
+
+    async fn send_from(&self, ip: &str, line: &str, headers: &[(&str, &str)], body: impl Into<Body>) -> Reply {
+        let (method, uri) = line.split_once(' ').unwrap();
+        let mut req = Request::builder().method(method).uri(uri);
+        if !headers.iter().any(|h| h.0 == "host") {
+            req = req.header("host", "192.168.50.2:8480");
+        }
+        for (k, v) in headers.iter().filter(|h| !h.1.is_empty()) {
+            req = req.header(*k, *v);
+        }
+        let mut req = req.body(body.into()).unwrap();
+        req.extensions_mut().insert(ConnectInfo(SocketAddr::new(ip.parse().unwrap(), 50_000)));
+        self.finish(req).await
+    }
+
+    async fn finish(&self, req: Request<Body>) -> Reply {
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let (parts, body) = res.into_parts();
+        let body = body.collect().await.unwrap().to_bytes().to_vec();
+        // On every answer, whatever it is.
+        let h = &parts.headers;
+        assert_eq!(h["x-content-type-options"], "nosniff");
+        assert_eq!(h["referrer-policy"], "no-referrer");
+        assert_eq!(h["x-frame-options"], "DENY");
+        let csp = h["content-security-policy"].to_str().unwrap();
+        assert!(csp.starts_with("default-src 'none'") && !csp.contains("unsafe"), "{csp}");
+        assert!(h.contains_key("cache-control"));
+        assert!(!h.keys().any(|k| k.as_str().starts_with("access-control-")));
+        Reply { status: parts.status, headers: parts.headers, body }
+    }
+
+    async fn get(&self, uri: &str) -> Reply {
+        self.send(&format!("GET {uri}"), &[], "").await
+    }
+}
+
+const JSON: (&str, &str) = ("content-type", "application/json");
+
+fn ack(n: u8) -> String {
+    format!("POST /api/devices/{}/acknowledge", mac(n))
+}
+
+// --- reading --------------------------------------------------------------
+
+#[tokio::test]
+async fn health() {
+    let r = net().get("/health").await;
+    assert_eq!(r.status, 200);
+    assert_eq!(r.json(), json!({"ok": true, "version": phoniquiti::version::VERSION}));
+    assert_eq!(r.headers["cache-control"], "no-store");
+}
+
+#[tokio::test]
+async fn state_is_as_documented() {
+    let n = net();
+    let r = n.get("/api/state").await;
+    assert_eq!((r.status, r.headers["cache-control"].to_str().unwrap()), (StatusCode::OK, "no-store"));
+    let v = r.json();
+    let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>().join(" ");
+    assert_eq!(keys(&v), "clients demo freshness router satellites version");
+    assert_eq!(keys(&v["freshness"]), "age_s error last_good_poll now problems stale stale_after_s");
+    let s = &v["satellites"][0];
+    assert_eq!((&s["mac"], &s["state"], &s["failing"]), (&json!(SATELLITE), &json!("degraded"), &json!(["canary"])));
+    assert_eq!((&s["ping_ms"], &s["backhaul"]), (&json!(1.7), &Value::Null));
+    let c = &v["clients"][0];
+    assert_eq!((&c["satellite"], &c["link"], &c["band"]), (&json!(SATELLITE), &json!("wifi"), &json!("5")));
+    assert_eq!((&c["name_source"], &c["signal_dbm"]), (&json!("dhcp"), &Value::Null));
+}
+
+#[tokio::test]
+async fn freshness_does_not_trust_the_poller() {
+    let n = net();
+    let fresh = || async { n.get("/api/state").await.json()["freshness"].clone() };
+    let f = fresh().await;
+    assert!((now() - f["now"].as_i64().unwrap()).abs() <= 2);
+    assert!((5..=7).contains(&f["age_s"].as_i64().unwrap()), "{f}");
+    assert_eq!((&f["stale"], &f["problems"]), (&json!(false), &json!(["ports"])));
+
+    // The same snapshot, still marked fresh by its maker, 100 seconds on.
+    n.live.send_replace(Arc::new(snapshot(Some(now() - 100))));
+    let f = fresh().await;
+    assert!((100..=102).contains(&f["age_s"].as_i64().unwrap()), "{f}");
+    assert_eq!((&f["stale"], &f["error"]), (&json!(true), &json!("The router did not answer.")));
+
+    n.live.send_replace(Arc::new(snapshot(None)));
+    let f = fresh().await;
+    assert_eq!((&f["age_s"], &f["last_good_poll"], &f["stale"]), (&Value::Null, &Value::Null, &json!(true)));
+}
+
+fn minute(ts: Ts, avg: f32) -> BackhaulMinute {
+    let v = Some(MinAvgMax { min: avg - 100.0, avg, max: avg + 100.0 });
+    BackhaulMinute {
+        ts,
+        satellite: mac(0x10),
+        state: SatState::Up,
+        tx_mbps: v,
+        rx_mbps: v,
+        rssi_dbm: v,
+        snr_db: None,
+        samples: 6,
+    }
+}
+
+#[tokio::test]
+async fn backhaul_history() {
+    let n = net();
+    let this_minute = now() / 60 * 60;
+    for ago in [0, 1, 30, 58, 200] {
+        n.store.record_minute(&minute(this_minute - ago * 60, 1500.0)).unwrap();
+    }
+    let v = n.get(&format!("/api/history/backhaul?satellite={SATELLITE}&hours=1")).await.json();
+    assert_eq!((&v["satellite"], &v["step_s"]), (&json!(SATELLITE), &json!(60)));
+    let points = v["points"].as_array().unwrap();
+    assert_eq!(points.len(), 4, "{v}");
+    assert_eq!(points[3]["ts"], json!(this_minute));
+    let first = &points[0];
+    assert!(first.get("satellite").is_none());
+    assert_eq!((&first["state"], &first["samples"], &first["snr_db"]), (&json!("up"), &json!(6), &Value::Null));
+    assert_eq!(first["tx_mbps"], json!({"min": 1400.0, "avg": 1500.0, "max": 1600.0}));
+
+    // The default is a day; capitals are fine; an unknown satellite is empty.
+    let v = n.get("/api/history/backhaul?satellite=00:00:5E:00:53:10").await.json();
+    assert_eq!((&v["satellite"], v["points"].as_array().unwrap().len()), (&json!(SATELLITE), 5));
+    let v = n.get("/api/history/backhaul?satellite=00:00:5e:00:53:99&hours=720").await.json();
+    assert_eq!(v["points"], json!([]));
+}
+
+#[tokio::test]
+async fn a_month_is_merged_quickly() {
+    let n = net();
+    let this_minute = now() / 60 * 60;
+    for ago in 0..43_200 {
+        n.store.record_minute(&minute(this_minute - ago * 60, 1500.0)).unwrap();
+    }
+    let started = std::time::Instant::now();
+    let r = n.get(&format!("/api/history/backhaul?satellite={SATELLITE}&hours=720")).await;
+    let took = started.elapsed();
+    println!("720 hours took {took:?}, {} bytes", r.body.len());
+    let v = r.json();
+    let points = v["points"].as_array().unwrap();
+    assert_eq!(v["step_s"], 1800);
+    assert!((1440..=1441).contains(&points.len()), "{}", points.len());
+    assert!(points.iter().all(|p| p["ts"].as_i64().unwrap() % 1800 == 0));
+    assert_eq!(points[700]["samples"], 180);
+    if !cfg!(debug_assertions) {
+        assert!(took.as_millis() < 500, "{took:?}");
+    }
+}
+
+#[tokio::test]
+async fn backhaul_history_refuses_nonsense() {
+    let n = net();
+    n.get("/api/history/backhaul").await.is_error(400, "satellite");
+    n.get("/api/history/backhaul?hours=5").await.is_error(400, "satellite");
+    for bad in ["", "Upstairs", "00:00:5e:00:53", "00-00-5e-00-53-10"] {
+        n.get(&format!("/api/history/backhaul?satellite={bad}")).await.is_error(400, "MAC");
+    }
+    for bad in ["0", "721", "-1", "x", "", "1.5", "99999999999999999999"] {
+        n.get(&format!("/api/history/backhaul?satellite={SATELLITE}&hours={bad}")).await.is_error(400, "1 to 720");
+    }
+}
+
+#[tokio::test]
+async fn outages_and_events() {
+    let n = net();
+    assert_eq!(n.get("/api/outages").await.json(), json!({"outages": []}));
+    assert_eq!(n.get("/api/events").await.json(), json!({"events": []}));
+
+    let t = now();
+    let o = |started_at, ended_at| Outage {
+        id: 0,
+        satellite: mac(0x10),
+        kind: SatState::Hung,
+        started_at,
+        ended_at,
+        aftershocks: 1,
+        dark_s: 60,
+        requested: false,
+    };
+    n.store.save_outage(&o(t - 40 * DAY, Some(t - 39 * DAY))).unwrap();
+    n.store.save_outage(&o(t - 3 * DAY, Some(t - 3 * DAY + 60))).unwrap();
+    n.store.save_outage(&o(t - 50, None)).unwrap();
+    let ids = |v: Value| v["outages"].as_array().unwrap().iter().map(|o| o["id"].clone()).collect::<Vec<_>>();
+    let v = n.get("/api/outages").await.json();
+    assert_eq!(
+        v["outages"][0],
+        json!({"id": 3, "satellite": SATELLITE, "kind": "hung", "started_at": t - 50, "ended_at": null,
+               "aftershocks": 1, "dark_s": 60, "requested": false})
+    );
+    assert_eq!(ids(v), [3, 2]);
+    assert_eq!(ids(n.get("/api/outages?days=2").await.json()), [3]);
+    assert_eq!(ids(n.get("/api/outages?days=60").await.json()), [3, 2, 1]);
+
+    for i in 0..501 {
+        let e = Event { at: t, kind: EventKind::SatelliteState, mac: None, text: i.to_string() };
+        n.store.record_event(&e).unwrap();
+    }
+    let count = |v: Value| v["events"].as_array().unwrap().len();
+    let v = n.get("/api/events?limit=2").await.json();
+    assert_eq!(v["events"][0], json!({"at": t, "kind": "satellite_state", "mac": null, "text": "500"}));
+    assert_eq!(count(v), 2);
+    assert_eq!(count(n.get("/api/events").await.json()), 100);
+    assert_eq!(count(n.get("/api/events?limit=500").await.json()), 500);
+
+    for bad in ["days=0", "days=x", "days=3651"] {
+        n.get(&format!("/api/outages?{bad}")).await.is_error(400, "days");
+    }
+    for bad in ["limit=0", "limit=501", "limit=-5", "limit="] {
+        n.get(&format!("/api/events?{bad}")).await.is_error(400, "limit");
+    }
+}
+
+#[tokio::test]
+async fn the_page_and_its_files() {
+    let n = net();
+    for (path, kind) in [
+        ("/", "text/html; charset=utf-8"),
+        ("/status.css", "text/css; charset=utf-8"),
+        ("/status.js", "text/javascript; charset=utf-8"),
+        ("/icon.svg", "image/svg+xml"),
+    ] {
+        let r = n.get(path).await;
+        assert_eq!((r.status, r.headers["content-type"].to_str().unwrap()), (StatusCode::OK, kind), "{path}");
+        // Nothing from elsewhere, nothing the policy would block, and no way
+        // for a device's name to become markup.
+        let text = String::from_utf8(r.body).unwrap().replace("http://www.w3.org/2000/svg", "");
+        for bad in
+            ["http:", "https:", "url(", "@import", " style=", "innerHTML", "outerHTML", "insertAdjacent", "eval("]
+        {
+            assert!(!text.contains(bad), "{path} has {bad}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn head_works_and_other_methods_do_not() {
+    let n = net();
+    for path in ["/", "/health", "/api/state", "/api/events"] {
+        let r = n.send(&format!("HEAD {path}"), &[], "").await;
+        assert_eq!((r.status, r.body.len()), (StatusCode::OK, 0), "{path}");
+    }
+    for method in ["PUT", "DELETE", "PATCH", "OPTIONS", "TRACE", "BREW"] {
+        n.send(&format!("{method} /api/state"), &[JSON], "{}").await.is_error(405, "used that way");
+    }
+    n.send("POST /api/state", &[JSON], "{}").await.is_error(405, "used that way");
+    n.get(&format!("/api/devices/{SATELLITE}/acknowledge")).await.is_error(405, "used that way");
+    for path in ["/nothing", "/api", "/api/", "/api/state/", "/api/score", "/../Cargo.toml", "/%ff", "//"] {
+        n.get(path).await.is_error(404, "nothing");
+    }
+    n.send("POST /nothing", &[JSON], "{}").await.is_error(404, "nothing");
+}
+
+#[tokio::test]
+async fn a_broken_history_is_an_error_not_an_empty_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("h.db");
+    let store = Arc::new(Store::open(&path).unwrap());
+    rusqlite::Connection::open(&path).unwrap().execute_batch("DROP TABLE events").unwrap();
+    let (live, rx) = watch::channel(Arc::new(snapshot(None)));
+    let app = router(AppState { live: rx, store: store.clone(), server: Default::default() }).unwrap();
+    let n = Net { app, store, live };
+    n.get("/api/events").await.is_error(500, "history");
+    assert_eq!(n.get("/api/state").await.status, 200);
+}
+
+// --- who may ask ----------------------------------------------------------
+
+#[tokio::test]
+async fn source_addresses() {
+    let vpn = ServerConfig { allow_ranges: vec!["100.64.0.0/10".into()], ..Default::default() };
+    let (n, with_vpn) = (net(), net_with(vpn));
+    for ip in ["127.0.0.1", "10.1.2.3", "192.168.50.9", "::1", "fd00::9", "fe80::9", "::ffff:192.168.50.9"] {
+        assert_eq!(n.send_from(ip, "GET /api/state", &[], "").await.status, 200, "{ip}");
+    }
+    for ip in ["203.0.113.9", "::ffff:203.0.113.9", "2001:db8::9", "100.64.0.9", "::ffff:100.64.0.9"] {
+        for line in ["GET /", "GET /health", "GET /api/state", "GET /nothing", "PUT /", &ack(0x21)] {
+            n.send_from(ip, line, &[], "").await.is_error(403, "home network");
+        }
+    }
+    assert_eq!(with_vpn.send_from("100.64.0.9", "GET /", &[("host", "100.64.0.2:8480")], "").await.status, 200);
+    with_vpn.send_from("203.0.113.9", "GET /", &[], "").await.is_error(403, "home network");
+
+    // Not knowing who asks is a no.
+    let anonymous = Request::builder().uri("/health").header("host", "localhost").body(Body::empty()).unwrap();
+    n.finish(anonymous).await.is_error(403, "home network");
+}
+
+#[tokio::test]
+async fn anything_through_a_proxy_is_refused() {
+    let n = net();
+    for name in [
+        "Forwarded",
+        "X-Forwarded-For",
+        "X-Forwarded-Host",
+        "X-Forwarded-Proto",
+        "X-Real-IP",
+        "Via",
+        "CF-Connecting-IP",
+        "Cf-Ray",
+        "cf-visitor",
+        "Cdn-Loop",
+    ] {
+        // From this machine, for a private name, even with a blank value.
+        for value in ["192.168.50.9", " "] {
+            let headers = [("host", "localhost:8480"), (name, value)];
+            for line in ["GET /", "GET /health", "GET /api/state", "GET /nothing"] {
+                n.send_from("127.0.0.1", line, &headers, "").await.is_error(421, "proxy");
+            }
+        }
+        n.send(&ack(0x21), &[JSON, (name, "x")], "{}").await.is_error(421, "proxy");
+    }
+}
+
+#[tokio::test]
+async fn host_names() {
+    let n = net_with(ServerConfig { allow_hosts: vec!["dash.example.com".into()], ..Default::default() });
+    for ok in ["192.168.50.2", "[fd00::2]:8480", "localhost:8480", "PI", "pi.local:8480", "dash.EXAMPLE.com:8480"] {
+        assert_eq!(n.send("GET /api/state", &[("host", ok)], "").await.status, 200, "{ok}");
+    }
+    for no in [
+        "attacker.example",
+        "attacker.example:8480",
+        "192.168.50.2.attacker.example:8480",
+        "203.0.113.5",
+        "100.64.0.2",
+        "example.com",
+        "user@pi",
+    ] {
+        for line in ["GET /", "GET /health", "GET /api/state", &ack(0x21)] {
+            n.send(line, &[JSON, ("host", no)], "{}").await.is_error(421, "name");
+        }
+    }
+    // None at all, two of them, or another one in the request line.
+    n.send("GET /", &[("host", "")], "").await.is_error(421, "name");
+    n.send("GET /", &[("host", "pi"), ("host", "attacker.example")], "").await.is_error(421, "name");
+    n.send("GET http://attacker.example/", &[("host", "pi")], "").await.is_error(421, "name");
+}
+
+/// The attacker's page is loaded from `attacker.example`, whose name then
+/// moves to this server's address. To the browser both are one site, so the
+/// Origin check alone would pass.
+#[tokio::test]
+async fn dns_rebinding_gets_nothing() {
+    let n = net();
+    n.store.note_devices(1_700_000_000, &[]).unwrap();
+    n.store.note_devices(now(), &[mac(0x21)]).unwrap();
+    let theirs = [("host", "attacker.example:8480"), ("origin", "http://attacker.example:8480"), JSON];
+    n.send("GET /api/state", &theirs, "").await.is_error(421, "name");
+    n.send(&ack(0x21), &theirs, "{}").await.is_error(421, "name");
+    assert!(n.store.note_devices(now(), &[mac(0x21)]).unwrap()[&mac(0x21)].is_new);
+}
+
+#[tokio::test]
+async fn bad_settings_stop_the_start() {
+    let start = |server| {
+        let (_, live) = watch::channel(Arc::new(snapshot(None)));
+        let store = Arc::new(Store::open(Path::new(":memory:")).unwrap());
+        router(AppState { live, store, server: Arc::new(server) })
+    };
+    let e = start(ServerConfig { allow_ranges: vec!["100.64.0.0".into()], ..Default::default() }).unwrap_err();
+    assert!(format!("{e:#}").contains("server.allow_ranges"), "{e:#}");
+    let e = start(ServerConfig { allow_hosts: vec!["*".into()], ..Default::default() }).unwrap_err();
+    assert!(format!("{e:#}").contains("server.allow_hosts"), "{e:#}");
+}
+
+// --- changing -------------------------------------------------------------
+
+#[tokio::test]
+async fn acknowledging_a_device() {
+    let n = net();
+    n.store.note_devices(1_700_000_000, &[]).unwrap();
+    let is_new = || n.store.note_devices(now(), &[mac(0x21)]).unwrap()[&mac(0x21)].is_new;
+    assert!(is_new());
+    let r = n.send(&ack(0x21), &[JSON], "{}").await;
+    assert_eq!((r.status, r.json()), (StatusCode::OK, json!({"ok": true})));
+    assert!(!is_new());
+    // Again, as a browser may escape it.
+    let line = "POST /api/devices/00%3A00%3A5E%3A00%3A53%3A21/acknowledge";
+    assert_eq!(n.send(line, &[JSON], "{}").await.status, 200);
+
+    n.send(&ack(0x99), &[JSON], "{}").await.is_error(404, "never seen");
+    for bad in ["x", "%ff", "00:00:5e:00:53"] {
+        n.send(&format!("POST /api/devices/{bad}/acknowledge"), &[JSON], "{}").await.is_error(400, "MAC");
+    }
+    for bad in ["", "[]", "{", "1", "{} x"] {
+        n.send(&ack(0x21), &[JSON], bad).await.is_error(400, "JSON");
+    }
+}
+
+#[tokio::test]
+async fn writes_must_be_json() {
+    let n = net();
+    n.store.note_devices(now(), &[mac(0x21)]).unwrap();
+    for bad in
+        ["", "text/plain", "application/x-www-form-urlencoded", "application/jsonp", "text/plain; application/json"]
+    {
+        n.send(&ack(0x21), &[("content-type", bad)], "{}").await.is_error(415, "JSON");
+    }
+    n.send(&ack(0x21), &[JSON, ("content-type", "text/plain")], "{}").await.is_error(415, "JSON");
+    for ok in ["application/json; charset=utf-8", "Application/JSON"] {
+        assert_eq!(n.send(&ack(0x21), &[("content-type", ok)], "{}").await.status, 200, "{ok}");
+    }
+}
+
+#[tokio::test]
+async fn writes_from_other_pages_are_refused() {
+    let n = net();
+    n.store.note_devices(now(), &[mac(0x21)]).unwrap();
+    for (host, origin) in [
+        ("192.168.50.2:8480", "http://192.168.50.2:8480"),
+        ("Pi.local:8480", "http://pi.local:8480"),
+        ("[fd00::2]:8480", "http://[fd00::2]:8480"),
+        ("pi", "http://pi"),
+    ] {
+        let r = n.send(&ack(0x21), &[JSON, ("host", host), ("origin", origin)], "{}").await;
+        assert_eq!(r.status, 200, "{origin}");
+    }
+    for origin in [
+        "null",
+        " ",
+        "http://attacker.example",
+        "http://192.168.50.2",
+        "http://192.168.50.2:8481",
+        "https://192.168.50.2:8480",
+        "192.168.50.2:8480",
+        "http://192.168.50.2:8480/",
+        "http://192.168.50.2:8480.attacker.example",
+    ] {
+        n.send(&ack(0x21), &[JSON, ("origin", origin)], "{}").await.is_error(403, "Another web page");
+    }
+    let twice = [JSON, ("origin", "http://192.168.50.2:8480"), ("origin", "http://attacker.example")];
+    n.send(&ack(0x21), &twice, "{}").await.is_error(403, "Another web page");
+    // Reading is harmless: without CORS headers the other page sees nothing.
+    assert_eq!(n.send("GET /api/state", &[("origin", "http://attacker.example")], "").await.status, 200);
+}
+
+#[tokio::test]
+async fn bodies_have_a_limit() {
+    let n = net();
+    n.store.note_devices(now(), &[mac(0x21)]).unwrap();
+    let padded = |size: usize| format!("{{{}}}", " ".repeat(size - 2));
+    assert_eq!(n.send(&ack(0x21), &[JSON], padded(16 * 1024)).await.status, 200);
+    n.send(&ack(0x21), &[JSON], padded(16 * 1024 + 1)).await.is_error(413, "too large");
+    n.send("POST /nothing", &[JSON], padded(1024 * 1024)).await.is_error(413, "too large");
+}
+
+/// Each check comes before the next.
+#[tokio::test]
+async fn the_order_of_the_checks() {
+    let n = net();
+    let big = "x".repeat(20_000);
+    let mut headers = vec![
+        ("content-type", "text/plain"),
+        ("origin", "http://attacker.example"),
+        ("host", "attacker.example"),
+        ("via", "1.1 x"),
+    ];
+    n.send_from("203.0.113.9", &ack(0x99), &headers, big.clone()).await.is_error(403, "home network");
+    n.send(&ack(0x99), &headers, big.clone()).await.is_error(421, "proxy");
+    headers.pop();
+    n.send(&ack(0x99), &headers, big.clone()).await.is_error(421, "name");
+    headers.pop();
+    n.send(&ack(0x99), &headers, big.clone()).await.is_error(415, "JSON");
+    headers[0] = JSON;
+    n.send(&ack(0x99), &headers, big.clone()).await.is_error(403, "Another web page");
+    headers.pop();
+    n.send(&ack(0x99), &headers, big).await.is_error(413, "too large");
+    n.send(&ack(0x99), &headers, "x").await.is_error(400, "JSON");
+    n.send(&ack(0x99), &headers, "{}").await.is_error(404, "never seen");
+}
+
+// --- for real -------------------------------------------------------------
+
+#[tokio::test]
+async fn over_a_real_connection() {
+    let n = net();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let service = n.app.clone().into_make_service_with_connect_info::<SocketAddr>();
+    let server = tokio::spawn(async move { axum::serve(listener, service).await });
+
+    let talk = |request: String| async move {
+        let mut c = tokio::net::TcpStream::connect(addr).await.unwrap();
+        c.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = vec![];
+        c.read_to_end(&mut answer).await.unwrap();
+        String::from_utf8(answer).unwrap()
+    };
+    let get = |head: &str| format!("{head}\r\nConnection: close\r\n\r\n");
+
+    let a = talk(get(&format!("GET /api/state HTTP/1.1\r\nHost: {addr}"))).await;
+    assert!(a.starts_with("HTTP/1.1 200 OK\r\n") && a.contains("\"satellites\":[{"), "{a}");
+    let a = talk(get(&format!("HEAD / HTTP/1.1\r\nHost: {addr}"))).await;
+    assert!(a.starts_with("HTTP/1.1 200 OK\r\n") && a.ends_with("\r\n\r\n"), "{a}");
+    assert!(a.contains("content-length: ") && !a.contains("content-length: 0"), "{a}");
+    let a = talk(get("GET /api/state HTTP/1.1\r\nHost: attacker.example")).await;
+    assert!(a.starts_with("HTTP/1.1 421 "), "{a}");
+    let a = talk(get(&format!("GET /api/state HTTP/1.1\r\nHost: {addr}\r\nHost: attacker.example"))).await;
+    assert!(a.starts_with("HTTP/1.1 4"), "{a}");
+    let a = talk(get(&format!("GET http://attacker.example/ HTTP/1.1\r\nHost: {addr}"))).await;
+    assert!(a.starts_with("HTTP/1.1 421 "), "{a}");
+    let a = talk(get(&format!("GET / HTTP/1.1\r\nHost: {addr}\r\nCf-Ray: 1"))).await;
+    assert!(a.starts_with("HTTP/1.1 421 "), "{a}");
+    let post = format!("POST /api/devices/{SATELLITE}/acknowledge HTTP/1.1\r\nHost: {addr}");
+    let a = talk(get(&format!("{post}\r\nContent-Type: application/json\r\nContent-Length: 2")) + "{}").await;
+    assert!(a.starts_with("HTTP/1.1 404 ") && a.contains("never seen"), "{a}");
+    let a = talk(get(&format!("{post}\r\nContent-Type: application/json\r\nContent-Length: 99999"))).await;
+    assert!(a.starts_with("HTTP/1.1 413 "), "{a}");
+
+    server.abort();
+}
