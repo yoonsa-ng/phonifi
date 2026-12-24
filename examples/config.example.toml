@@ -1,0 +1,32 @@
+# Phoniquiti settings. Copy to /etc/phoniquiti/config.toml and edit.
+
+aliases_file = "/etc/phoniquiti/aliases.json"
+
+[router]
+host = "192.168.1.1"
+user = "root"
+key_file = "/var/lib/phoniquiti/router_key"
+# Create it with: ssh-keyscan -t ed25519 192.168.1.1
+# Compare the fingerprint with your router's before trusting it.
+known_hosts_file = "/etc/phoniquiti/known_hosts"
+poll_interval_s = 10
+
+[server]
+bind = "0.0.0.0"
+port = 8480
+# Private addresses are always allowed. Add your VPN's range to use it there.
+allow_ranges = []
+allow_hosts = []
+
+[history]
+database = "/var/lib/phoniquiti/phoniquiti.db"
+keep_days = 30
+
+# A wired, always-on device connected to the satellite. Without it Phoniquiti
+# cannot tell a hung satellite from one that merely ignores pings.
+[canary]
+host = "192.168.1.50"
+port = 22
+
+[satellite_names]
+"00:00:5e:00:53:10" = "Upstairs"

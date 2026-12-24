@@ -1,0 +1,89 @@
+//! What the poller needs from storage. `store::Store` is the real one; tests
+//! use `MemoryHistory`.
+
+use crate::model::*;
+use std::collections::HashMap;
+use std::sync::Mutex;
+
+pub trait History: Send + Sync {
+    /// Add or replace one satellite's minute.
+    fn record_minute(&self, m: &BackhaulMinute) -> anyhow::Result<()>;
+
+    /// Save an outage. `id == 0` inserts and returns the new id; otherwise it
+    /// updates that row.
+    fn save_outage(&self, o: &Outage) -> anyhow::Result<i64>;
+
+    /// The newest outage of a satellite, to carry on after a restart.
+    fn last_outage(&self, satellite: &Mac) -> anyhow::Result<Option<Outage>>;
+
+    fn record_event(&self, e: &Event) -> anyhow::Result<()>;
+
+    /// Remember these devices as present at `now`. Devices seen during the
+    /// first 24 hours of the database's life count as known; later ones are
+    /// new until acknowledged. Returns what is known about each.
+    fn note_devices(&self, now: Ts, present: &[Mac]) -> anyhow::Result<HashMap<Mac, DeviceMemory>>;
+
+    /// Drop everything older than `days`. Devices are kept.
+    fn prune(&self, now: Ts, days: u32) -> anyhow::Result<()>;
+}
+
+/// Keeps everything in memory. For tests.
+#[derive(Default)]
+pub struct MemoryHistory {
+    pub inner: Mutex<Memory>,
+}
+
+#[derive(Default)]
+pub struct Memory {
+    pub minutes: Vec<BackhaulMinute>,
+    pub outages: Vec<Outage>,
+    pub events: Vec<Event>,
+    pub devices: HashMap<Mac, DeviceMemory>,
+    pub started: Option<Ts>,
+}
+
+impl History for MemoryHistory {
+    fn record_minute(&self, m: &BackhaulMinute) -> anyhow::Result<()> {
+        let mut i = self.inner.lock().unwrap();
+        i.minutes.retain(|x| (x.ts, x.satellite) != (m.ts, m.satellite));
+        i.minutes.push(m.clone());
+        Ok(())
+    }
+    fn save_outage(&self, o: &Outage) -> anyhow::Result<i64> {
+        let mut i = self.inner.lock().unwrap();
+        if o.id == 0 {
+            let id = i.outages.len() as i64 + 1;
+            i.outages.push(Outage { id, ..o.clone() });
+            return Ok(id);
+        }
+        let row = i.outages.iter_mut().find(|x| x.id == o.id).ok_or_else(|| anyhow::anyhow!("no outage {}", o.id))?;
+        *row = o.clone();
+        Ok(o.id)
+    }
+    fn last_outage(&self, satellite: &Mac) -> anyhow::Result<Option<Outage>> {
+        let i = self.inner.lock().unwrap();
+        Ok(i.outages.iter().filter(|o| o.satellite == *satellite).max_by_key(|o| o.started_at).cloned())
+    }
+    fn record_event(&self, e: &Event) -> anyhow::Result<()> {
+        self.inner.lock().unwrap().events.push(e.clone());
+        Ok(())
+    }
+    fn note_devices(&self, now: Ts, present: &[Mac]) -> anyhow::Result<HashMap<Mac, DeviceMemory>> {
+        let mut i = self.inner.lock().unwrap();
+        let started = *i.started.get_or_insert(now);
+        let mut out = HashMap::new();
+        for m in present {
+            let d = *i.devices.entry(*m).or_insert(DeviceMemory { first_seen: now, is_new: now - started >= 86_400 });
+            out.insert(*m, d);
+        }
+        Ok(out)
+    }
+    fn prune(&self, now: Ts, days: u32) -> anyhow::Result<()> {
+        let cut = now - i64::from(days) * 86_400;
+        let mut i = self.inner.lock().unwrap();
+        i.minutes.retain(|m| m.ts >= cut);
+        i.events.retain(|e| e.at >= cut);
+        i.outages.retain(|o| o.ended_at.is_none_or(|t| t >= cut));
+        Ok(())
+    }
+}

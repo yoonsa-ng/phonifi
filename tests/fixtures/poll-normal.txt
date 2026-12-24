@@ -1,0 +1,221 @@
+@@phoniquiti 1
+@@sys
+384692.08 1369020.16
+2.25 2.57 2.61 2/322 17797
+cpu  4050060 0 7118140 136283116 1240 1734694 4073474 0 0 0
+Mem:        890560     427236     463324      14600      13316      69712
+@@internet
+1
+@@topology
+NORMAL:AP:wifi1:ath1
+BACKHAUL:AP:wifi1:ath11
+NORMAL:AP:wifi0:ath0
+BACKHAUL:AP:wifi2:ath2
+@@radio ath0
+5.24
+@@sta ath0
+ADDR               AID CHAN TXRATE RXRATE RSSI MINRSSI MAXRSSI IDLE  TXSEQ  RXSEQ  CAPS XCAPS ACAPS     ERP    STATE MAXRATE(DOT11) HTCAPS   VHTCAPS ASSOCTIME    IEs   MODE RXNSS TXNSS                   PSMODE
+00:00:5e:00:53:21    1   48 1201M   1201M  -41     -48     -37    2      0   65535   EPs   EBO NULL    0          b        1201000           AWPSM             gGs 03:10:22     RSN WME IEEE80211_MODE_11AXA_HE80  2 2   0  
+ SNR				: 51
+02:00:5e:00:53:31    2   48  48M    864M  -63     -70     -59   14      0   65535   EPs   EBO NULL    0          b        1201000           AWPSM             gGs 00:42:07     RSN WME IEEE80211_MODE_11AXA_HE80  2 2   1  
+ SNR				: 29
+ADDR               AID CHAN TXRATE RXRATE RSSI MINRSSI MAXRSSI IDLE  TXSEQ  RXSEQ  CAPS XCAPS ACAPS     ERP    STATE MAXRATE(DOT11) HTCAPS   VHTCAPS ASSOCTIME    IEs   MODE RXNSS TXNSS                   PSMODE
+02:00:5e:00:53:71    3   48   6M      0M  -70     -77     -66 5120      0   65535   EPs   EBO NULL    0          b        1201000           AWPSM             gGs 121:00:09     RSN WME IEEE80211_MODE_11AXA_HE80  2 2   0  
+ SNR				: 22
+@@radio ath1
+2.462
+@@sta ath1
+ADDR               AID CHAN TXRATE RXRATE RSSI MINRSSI MAXRSSI IDLE  TXSEQ  RXSEQ  CAPS XCAPS ACAPS     ERP    STATE MAXRATE(DOT11) HTCAPS   VHTCAPS ASSOCTIME    IEs   MODE RXNSS TXNSS                   PSMODE
+00:00:5e:00:53:41    1   11  72M     65M  -58     -65     -54    4      0   65535  EPSs     B NULL    0          b          72200              PM             0gR 26:15:40     RSN WME IEEE80211_MODE_11NG_HT20  1 1   1  
+ SNR				: 34
+@@radio ath11
+2.462
+@@sta ath11
+ADDR               AID CHAN TXRATE RXRATE RSSI MINRSSI MAXRSSI IDLE  TXSEQ  RXSEQ  CAPS XCAPS ACAPS     ERP    STATE MAXRATE(DOT11) HTCAPS   VHTCAPS ASSOCTIME    IEs   MODE RXNSS TXNSS                   PSMODE
+@@radio ath2
+5.785
+@@sta ath2
+ADDR               AID CHAN TXRATE RXRATE RSSI MINRSSI MAXRSSI IDLE  TXSEQ  RXSEQ  CAPS XCAPS ACAPS     ERP    STATE MAXRATE(DOT11) HTCAPS   VHTCAPS ASSOCTIME    IEs   MODE RXNSS TXNSS                   PSMODE
+06:00:5e:00:53:13    1  157  48M   1921M  -52     -59     -48    0      0   65535   EPs  WBQf NULL    0          b        2401900           AWPSM           gGTRs 26:14:55     RSN WME IEEE80211_MODE_11AXA_HE80  4 4   0  
+ SNR				: 40
+@@ap 00:00:5e:00:53:21
+Tx Success Data Bytes           = 101568144
+Rx Data Bytes                   = 39874795
+Average Tx Rate (kbps)          = 1080900
+Average Rx Rate (kbps)          = 1201000
+Rx RSSI                         = 55
+Band Width                      = 80
+chainmask (NSS)                 tx(2) rx(2)
+@@ap 02:00:5e:00:53:31
+Tx Success Data Bytes           = 5120331
+Rx Data Bytes                   = 804411
+Average Tx Rate (kbps)          = 48000
+Average Rx Rate (kbps)          = 864800
+Rx RSSI                         = 31
+Band Width                      = 80
+chainmask (NSS)                 tx(2) rx(2)
+@@ap 02:00:5e:00:53:71
+Tx Success Data Bytes           = 0
+Rx Data Bytes                   = 0
+Average Tx Rate (kbps)          = 6000
+Average Rx Rate (kbps)          = 0
+Rx RSSI                         = 24
+Band Width                      = 80
+chainmask (NSS)                 tx(2) rx(2)
+@@ap 00:00:5e:00:53:41
+Tx Success Data Bytes           = 88120
+Rx Data Bytes                   = 240077
+Average Tx Rate (kbps)          = 72200
+Average Rx Rate (kbps)          = 65000
+Rx RSSI                         = 37
+Band Width                      = 20
+chainmask (NSS)                 tx(1) rx(1)
+@@ap 06:00:5e:00:53:13
+Tx Success Data Bytes           = 2781298237
+Rx Data Bytes                   = 272602737
+Average Tx Rate (kbps)          = 1921600
+Average Rx Rate (kbps)          = 1921600
+Rx RSSI                         = 43
+Band Width                      = 80
+chainmask (NSS)                 tx(4) rx(4)
+@@satellite 1
+00:00:5E:00:53:10 192.168.50.24 SXS80 -52 V4.3.3.200 0 00:00:5E:00:53:01 5GHz 2
+@@satping 00:00:5E:00:53:10
+64 bytes from 192.168.50.24: seq=0 ttl=64 time=1.672 ms
+@@satdevices 1768439990
+[
+  {
+    "00:00:5E:00:53:10": [
+      {
+        "attached device ip address": "192.168.50.50",
+        "attached device mac address": "00:00:5E:00:53:52",
+        "attached device name": "Unknown",
+        "attached connection type": "wired",
+        "attached wired port": "1",
+        "attached rssi": "100",
+        "attached acl mode": "Allow",
+        "attached link time": ""
+      },
+      {
+        "attached device ip address": "192.168.50.51",
+        "attached device mac address": "00:00:5E:00:53:51",
+        "attached device name": "Unknown",
+        "attached connection type": "wired",
+        "attached wired port": "2",
+        "attached rssi": "100",
+        "attached acl mode": "Allow",
+        "attached link time": ""
+      },
+      {
+        "attached device ip address": "192.168.50.61",
+        "attached device mac address": "00:00:5E:00:53:61",
+        "attached device name": "Unknown",
+        "attached connection type": "2.4G Wireless1",
+        "attached wired port": "",
+        "attached rssi": "44",
+        "attached acl mode": "Allow",
+        "attached link time": "26:12:03"
+      },
+      {
+        "attached device ip address": "",
+        "attached device mac address": "02:00:5e:00:53:71",
+        "attached device name": "Unknown",
+        "attached connection type": "5G Wireless1",
+        "attached wired port": "",
+        "attached rssi": "61",
+        "attached acl mode": "Allow",
+        "attached link time": "00:35:10"
+      }
+    ]
+  }
+]
+@@linkrate 00:00:5E:00:53:10 1768439400
+00:00:5E:00:53:52 1000 1000
+00:00:5E:00:53:51 100 100
+00:00:5E:00:53:61 48 65
+02:00:5e:00:53:71 866 780
+@@devices 1768439100
+[
+    {
+        "DeviceMAC": "00:00:5E:00:53:21",
+        "DeviceIP": "192.168.50.21",
+        "DeviceName": "WORK-LAPTOP",
+        "DeviceTypeName": "Computer (Generic)",
+        "DeviceModel": "",
+        "ConnectionInterface": "5G Wireless1",
+        "ConnAPMac": "00:00:5E:00:53:01"
+    },
+    {
+        "DeviceMAC": "00:00:5E:00:53:41",
+        "DeviceIP": "192.168.50.41",
+        "DeviceName": "THERMOSTAT",
+        "DeviceTypeName": "IoT (Generic)",
+        "DeviceModel": "Example Thermostat 2",
+        "ConnectionInterface": "2.4G Wireless1",
+        "ConnAPMac": "00:00:5E:00:53:01"
+    },
+    {
+        "DeviceMAC": "00:00:5E:00:53:42",
+        "DeviceIP": "192.168.50.42",
+        "DeviceName": "DESK-PC",
+        "DeviceTypeName": "Desktop",
+        "DeviceModel": "",
+        "ConnectionInterface": "wired",
+        "ConnAPMac": "00:00:5E:00:53:01"
+    },
+    {
+        "DeviceMAC": "00:00:5E:00:53:52",
+        "DeviceIP": "192.168.50.50",
+        "DeviceName": "NAS",
+        "DeviceTypeName": "Network Storage",
+        "DeviceModel": "Example NAS 4",
+        "ConnectionInterface": "wired",
+        "ConnAPMac": "00:00:5E:00:53:10"
+    },
+    {
+        "DeviceMAC": "00:00:5E:00:53:51",
+        "DeviceIP": "192.168.50.51",
+        "DeviceName": "Unknown",
+        "DeviceTypeName": "TV",
+        "DeviceModel": "",
+        "ConnectionInterface": "wired",
+        "ConnAPMac": "00:00:5E:00:53:10"
+    },
+    {
+        "DeviceMAC": "00:00:5E:00:53:61",
+        "DeviceIP": "192.168.50.61",
+        "DeviceName": "DOORBELL",
+        "DeviceTypeName": "IoT (Generic)",
+        "DeviceModel": "",
+        "ConnectionInterface": "2.4G Wireless1",
+        "ConnAPMac": "00:00:5E:00:53:10"
+    },
+    {
+        "DeviceMAC": "02:00:5E:00:53:71",
+        "DeviceIP": "192.168.50.71",
+        "DeviceName": "TABLET",
+        "DeviceTypeName": "Tablet",
+        "DeviceModel": "Example Tab 9",
+        "ConnectionInterface": "5G Wireless1",
+        "ConnAPMac": "00:00:5E:00:53:10"
+    },
+    {
+        "DeviceMAC": "00:00:5E:00:53:10",
+        "DeviceIP": "192.168.50.24",
+        "DeviceName": "SXS80",
+        "DeviceTypeName": "Router",
+        "DeviceModel": "Unknown",
+        "ConnectionInterface": "5G",
+        "ConnAPMac": "00:00:5E:00:53:01"
+    }
+]
+@@leases
+00:00:5E:00:53:21;192.168.50.21;WORK-LAPTOP
+02:00:5E:00:53:31;192.168.50.31;PHONE
+02:00:5E:00:53:71;192.168.50.71;TABLET
+00:00:5E:00:53:61;192.168.50.61;Unknown
+@@satlog
+{2026-01-14 03:45:46}[agent.c:393] check satellite connection: 192.168.50.24 disconnected
+{2026-01-14 03:45:46}[agent.c:416] satellite 00:00:5E:00:53:10 disconnect
+{2026-01-14 04:02:23}[agent.c:544] satellite 00:00:5E:00:53:10 reconnect
+@@end

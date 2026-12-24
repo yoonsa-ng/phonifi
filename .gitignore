@@ -1,0 +1,17 @@
+/target/
+/dist/
+# real configuration and data never enter the repo
+/config.toml
+/aliases.json
+*.db
+*.db-shm
+*.db-wal
+*.log
+known_hosts
+id_*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+__pycache__/
+/.claude/
