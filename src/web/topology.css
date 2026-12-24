@@ -1,1 +1,138 @@
-/* The topology panel. */
+/* The topology panel. Every class begins with "net". */
+.net { position: relative; container: net / inline-size; }
+.net-units, .net-devices, .net-legend { list-style: none; margin: 0; padding: 0; }
+
+/* A phone or a tablet: each unit above its devices, the links to the
+   satellites in a gutter on the left. The script sets how wide that is. */
+.net-units { position: relative; display: grid; gap: 1.1rem; }
+.net-unit { display: grid; grid-template-columns: minmax(0, 1fr); padding-left: var(--net-gutter, 0px); }
+
+.net-upstream { min-width: 0; font-size: .8125rem; line-height: 1.35; }
+.net-first { font-weight: 600; }
+.net-internet { display: flex; align-items: center; gap: .5rem; margin-bottom: 1.5rem; }
+.net-internet-words { display: flex; flex-wrap: wrap; gap: 0 .6rem; }
+.net-link-words { padding-bottom: .35rem; }
+
+.net-box {
+  display: flex; align-items: center; gap: .7rem; min-width: 0; padding: .55rem .75rem;
+  background: var(--raised); color: var(--text); border-color: var(--line-strong); font-weight: 400; text-align: left;
+}
+.net-box:hover { border-color: var(--soft); }
+.net-unit-icon { flex: none; width: 1.75rem; height: 1.75rem; }
+.net-unit-icon path {
+  fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
+.net-unit-words { display: grid; gap: .3rem; min-width: 0; }
+.net-unit-words .name {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  font-weight: 600; line-height: 1.25; text-align: left;
+}
+.net-states { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .6rem; font-size: .8125rem; }
+.net-chip { display: inline-flex; align-items: center; gap: .3rem; }
+.net-none { padding: .6rem 0 .2rem; font-size: .8125rem; }
+
+/* Devices. The space on the left of each holds its line. */
+.net-devices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); padding-top: .4rem; }
+.net-cell { min-width: 0; padding-left: 17px; }
+.net-device, .net-more {
+  display: flex; align-items: center; gap: .3rem; width: 100%; padding: .1rem .2rem;
+  background: transparent; color: var(--text); font-size: .8125rem; font-weight: 400; text-align: left;
+}
+.net-more { color: var(--soft); font-weight: 600; }
+.net-device:hover, .net-more:hover { background: var(--raised); }
+.net-kind { flex: none; width: 1.125rem; height: 1.125rem; color: var(--soft); }
+.net-kind path { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; }
+.net-who { flex: 1; min-width: 0; line-height: 1.2; }
+.net-who .name {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; text-align: left;
+}
+.net-is-new .name { -webkit-line-clamp: 1; font-weight: 600; word-break: break-all; }
+.net-new { color: var(--accent); font-size: .75rem; font-weight: 700; }
+.net-is-new .net-kind { color: var(--accent); }
+
+.net-bars, .net-plug { flex: none; width: .95rem; height: .85rem; }
+.net-bars rect { fill: var(--line-strong); }
+.net-level-1 rect:nth-child(-n+1), .net-level-2 rect:nth-child(-n+2),
+.net-level-3 rect:nth-child(-n+3), .net-level-4 rect { fill: var(--soft); }
+.net-plug path { fill: none; stroke: var(--soft); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+
+/* State marks, on chips and on the lines. */
+.net-mark { flex: none; width: .85rem; height: .85rem; }
+.net-mark path {
+  fill: var(--card); stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
+.net-mark.net-up { color: var(--good-text); }
+.net-mark.net-degraded { color: var(--warning-text); }
+.net-mark.net-hung, .net-mark.net-down { color: var(--critical-text); }
+.net-mark.net-unknown { color: var(--soft); }
+
+/* The lines. */
+.net-wires { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.net-wires path, .net-sample path { stroke-linecap: round; stroke-linejoin: round; }
+.net-trunk { fill: none; stroke: var(--line-strong); stroke-width: 1.5; }
+.net-cable { fill: var(--soft); stroke: var(--soft); stroke-width: 1.5; }
+.net-wifi { fill: none; stroke: var(--soft); stroke-width: 2.5; stroke-dasharray: 0 5; }
+.net-link { fill: none; stroke: var(--good); stroke-width: 4; }
+.net-inside { fill: none; stroke: none; }
+
+.net-is-degraded .net-link { stroke: var(--warning); stroke-dasharray: 11 8; }
+/* Linked, but nothing gets through: a hollow line. */
+.net-is-hung .net-link { stroke: var(--critical); stroke-width: 6; }
+.net-is-hung .net-inside { stroke: var(--card); stroke-width: 2.5; }
+.net-is-down .net-link { stroke: var(--critical); stroke-dasharray: 0 9; }
+.net-is-unknown .net-link { stroke: var(--soft); stroke-width: 3; stroke-dasharray: 0 9; }
+
+/* A slow pulse along a link that works. */
+.net-is-up .net-inside {
+  stroke: var(--on-accent); stroke-width: 1.5; stroke-dasharray: 5 43; opacity: .7;
+  animation: net-flow 4s linear infinite;
+}
+.net-still .net-is-up .net-inside { display: none; }
+@media (prefers-reduced-motion: reduce) { .net-is-up .net-inside { display: none; } }
+@keyframes net-flow { to { stroke-dashoffset: -48; } }
+
+.net-legend {
+  display: flex; flex-wrap: wrap; gap: .3rem 1.25rem; margin-top: 1.1rem; color: var(--soft); font-size: .75rem;
+}
+.net-legend li { display: inline-flex; align-items: center; gap: .4rem; }
+.net-sample { width: 1.875rem; height: .75rem; }
+
+.net-note { margin-bottom: .75rem; }
+.net-unseen {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+
+/* app.css gives buttons 44 px on a phone. A mouse needs less. */
+@media (min-width: 40.01rem) { .net-device, .net-more { min-height: 2.1rem; } }
+
+/* On a small phone the name needs the space more than the drawing. */
+@container net (max-width: 21.99rem) {
+  .net-kind { display: none; }
+  .net-device, .net-more { padding-left: .4rem; }
+}
+
+@container net (min-width: 36rem) {
+  .net-devices { grid-template-columns: repeat(auto-fill, minmax(11.25rem, 1fr)); }
+  .net-who { display: flex; align-items: baseline; gap: .4rem; }
+}
+
+/* Enough room to go from left to right: link, unit, devices. */
+@container net (min-width: 52rem) {
+  .net-units { gap: 1.4rem; }
+  .net-unit { grid-template-columns: 10.5rem 14rem minmax(0, 1fr); align-items: start; padding-left: 0; }
+  .net-internet { margin: .5rem 0 0; justify-self: start; }
+  .net-internet-words { flex-direction: column; }
+  .net-link-words { padding: .75rem 1.25rem 0 var(--net-gutter, 0px); text-align: center; }
+  .net-second { display: block; padding-top: .75rem; }
+  .net-box { min-height: 4.6rem; }
+  /* The lines to the satellites leave the router below the one to the Internet. */
+  .net-internet + .net-box { min-height: calc(var(--net-gutter, 0px) + 3.4rem); }
+  .net-devices { padding: .9rem 0 0 1.25rem; grid-template-columns: repeat(auto-fill, minmax(10.5rem, 1fr)); }
+  .net-none { padding: 1.6rem 0 0 1.75rem; }
+}
+@container net (min-width: 68rem) {
+  .net-unit { grid-template-columns: 10.5rem 15rem minmax(0, 1fr); }
+  .net-devices { grid-template-columns: repeat(auto-fill, minmax(12.5rem, 1fr)); }
+  .net-cell { padding-left: 21px; }
+  .net-device, .net-more { gap: .4rem; padding-inline: .35rem; }
+}
