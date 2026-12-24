@@ -6,15 +6,42 @@ mod seed;
 mod story;
 mod text;
 
+use crate::control::{Commander, NotDone, Order, Sending};
 use crate::history::History;
-use crate::model::Ts;
+use crate::model::{SatState, Ts};
 use crate::source::{RawPoll, Source, SourceError};
+use std::sync::{Arc, Mutex, PoisonError};
 pub use story::Scene;
 use story::Story;
 
 pub struct DemoSource {
+    stage: Stage,
+}
+
+/// Does to the fictional network what the buttons ask for.
+pub struct DemoCommander {
+    stage: Stage,
+}
+
+/// What the source and the commander share.
+#[derive(Clone)]
+struct Stage {
     start: Ts,
-    story: Story,
+    scene: Scene,
+    /// Oldest first, with the seconds since the start.
+    orders: Arc<Mutex<Vec<(i64, Order)>>>,
+}
+
+impl Stage {
+    /// Seconds since the start. A clock that steps back must not lead before
+    /// the beginning.
+    fn time(&self, now: Ts) -> i64 {
+        (now - self.start).max(0)
+    }
+    fn story(&self) -> Story {
+        let orders = self.orders.lock().unwrap_or_else(PoisonError::into_inner).clone();
+        Story { scene: self.scene, orders }
+    }
 }
 
 impl DemoSource {
@@ -36,19 +63,55 @@ impl DemoSource {
     }
 
     pub fn with_scene(start: Ts, scene: Scene) -> Self {
-        Self { start, story: Story { scene } }
+        Self { stage: Stage { start, scene, orders: Arc::default() } }
+    }
+
+    pub fn commander(&self) -> DemoCommander {
+        DemoCommander { stage: self.stage.clone() }
     }
 
     /// The raw poll at a given moment. `poll` calls this with the real time.
-    /// The same `start` and `now` always give the same bytes.
+    /// The same `start`, `now` and orders always give the same bytes.
     pub fn at(&self, now: Ts) -> Result<RawPoll, SourceError> {
-        // A clock that steps back must not lead before the beginning.
-        let t = (now - self.start).max(0);
-        if !self.story.reachable(t) {
+        let (story, t) = (self.stage.story(), self.stage.time(now));
+        if !story.reachable(t) {
             return Err(SourceError::Unreachable);
         }
-        let canary_ok = Some(!self.story.state(net::Unit::Upstairs, t).is_dark());
-        Ok(RawPoll { taken_at: now, text: text::poll(&self.story, self.start, t), canary_ok })
+        let canary_ok = Some(!story.state(net::Unit::Upstairs, t).is_dark());
+        Ok(RawPoll { taken_at: now, text: text::poll(&story, self.stage.start, t), canary_ok })
+    }
+}
+
+impl DemoCommander {
+    /// An order at a given moment. `send` calls this with the real time.
+    /// Refuses what `router/phoniquiti-gate` would, in the same words.
+    pub fn at(&self, now: Ts, order: Order) -> Result<(), NotDone> {
+        let (story, t) = (self.stage.story(), self.stage.time(now));
+        let refused = |why: &str| Err(NotDone::Refused(why.into()));
+        if !story.reachable(t) {
+            return refused(&SourceError::Unreachable.to_string());
+        }
+        match order {
+            Order::Disconnect(mac) if !story.on_routers_wifi(mac, t) => {
+                return refused("this device is not on the router's own Wi-Fi");
+            }
+            Order::RebootSatellite(mac) => match net::Unit::SATELLITES.into_iter().find(|u| u.mac() == mac) {
+                None => return refused("the router has no such satellite"),
+                Some(unit) if story.state(unit, t) == SatState::Down => {
+                    return refused("the satellite did not take the request");
+                }
+                Some(_) => {}
+            },
+            _ => {}
+        }
+        self.stage.orders.lock().unwrap_or_else(PoisonError::into_inner).push((t, order));
+        Ok(())
+    }
+}
+
+impl Commander for DemoCommander {
+    fn send(&self, order: Order) -> Sending<'_> {
+        Box::pin(async move { self.at(chrono::Utc::now().timestamp(), order) })
     }
 }
 

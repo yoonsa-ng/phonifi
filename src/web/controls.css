@@ -1,1 +1,30 @@
-/* The controls panel. */
+/* A button with the reason next to it. */
+.control { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; }
+.control + .control { margin-top: .5rem; }
+.control p { flex: 1 1 12rem; font-size: .875rem; }
+.control button { flex: none; }
+.control button[aria-disabled="true"], dialog button[aria-disabled="true"] { opacity: .5; cursor: not-allowed; }
+
+.confirm { display: grid; gap: .6rem; }
+.confirm .untested { padding: .5rem .75rem; background: var(--raised); border-left: 4px solid var(--warning); }
+.confirm .problem { color: var(--critical-text); font-weight: 600; }
+.confirm .problem:empty { display: none; }
+
+/* While the router reboots, a calm sentence stands in for the alarm. */
+.router-rebooting #alert { display: none; }
+#rebooting {
+  position: sticky; top: 0; z-index: 5; max-width: 84rem; margin-inline: auto; padding: .75rem 1rem;
+  background: var(--raised); border-left: 4px solid var(--accent);
+}
+
+#actions .list { list-style: none; margin: .75rem 0 0; padding: 0; }
+#actions li {
+  display: grid; grid-template-columns: 9.5rem minmax(0, 1fr) minmax(0, 1.6fr); gap: .25rem 1rem; align-items: baseline;
+  padding: .55rem 0; border-top: 1px solid var(--line);
+}
+#actions .status { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .6rem; }
+#actions .body > button { margin-top: .75rem; }
+@media (max-width: 40rem) {
+  #actions li { grid-template-columns: minmax(0, 1fr); gap: .15rem; }
+  #rebooting { padding-inline: .6rem; }
+}

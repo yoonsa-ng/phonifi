@@ -32,6 +32,20 @@ loop's phone has another address, so it is new again (for 80 hours).
 The 30 days before are filled in: link quality for every minute, six outages,
 a router restart, a few gaps and about 150 events.
 
+## The buttons
+
+They work on the invented network, and only there:
+
+- **Reboot a satellite**: it goes dark after 4 seconds and is back 90 seconds
+  later. That also cures the story's hang, or that of a scene, for good; the
+  story's next loop has its own.
+- **Reboot the router**: it does not answer for 2 minutes, then its uptime has
+  started again. The satellites and their devices follow 20 seconds later.
+- **Disconnect a device** on the router's own Wi-Fi: it is gone for 20 seconds.
+
+The demo's router refuses what a real one would, for example to reboot a
+satellite that has dropped completely.
+
 ## Scenes
 
 `PHONIQUITI_DEMO_SCENE` holds one situation for ever, for screenshots and
