@@ -1,0 +1,327 @@
+#!/bin/sh
+# The only program Phoniquiti's SSH key can run on the router. It accepts four
+# requests and refuses everything else; docs/poll-format.md describes them and
+# the text `poll` prints. Written for BusyBox 1.24 ash.
+
+# tests/gate_test.sh runs a copy with these two lines replaced. Nothing in the
+# caller's environment can change them.
+ROOT=
+PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+TAB='	'
+NL='
+'
+WS=" $TAB$NL"
+IFS=$WS
+LC_ALL=C
+export PATH LC_ALL
+unset ENV CDPATH
+set -fu
+
+x='[0123456789abcdefABCDEF]'
+MAC=$x$x:$x$x:$x$x:$x$x:$x$x:$x$x
+
+fail() {
+    printf 'error: %s\n' "$1"
+    exit 1
+}
+
+lower() {
+    printf '%s\n' "$1" | tr ABCDEF abcdef
+}
+
+is_ipv4() {
+    case $1 in
+        *[!0-9.]* | .* | *. | *..* | *.*.*.*.*) return 1 ;;
+        *.*.*.*) ;;
+        *) return 1 ;;
+    esac
+    IFS=.
+    set -- $1
+    IFS=$WS
+    for part in "$@"; do
+        case $part in 0?* | ????*) return 1 ;; esac
+        [ "$part" -le 255 ] || return 1
+    done
+}
+
+# Sets `normal` and `backhaul` to the names of the radios and prints the
+# topology. The lines hold more than the four fields that may be shown.
+read_topology() {
+    normal= backhaul= role=
+    [ -r "$ROOT/tmp/wifi_topology" ] || return 0
+    while IFS=: read -r role kind wifi ath rest || [ -n "$role" ]; do
+        case $role:$kind:$wifi in
+            NORMAL:AP:wifi[0-9] | BACKHAUL:AP:wifi[0-9]) ;;
+            *) continue ;;
+        esac
+        # ath0.20 is a VLAN, not a radio.
+        case ${ath#ath} in "$ath" | '' | *[!0-9]*) continue ;; esac
+        case $role in
+            NORMAL) normal="$normal $ath" ;;
+            BACKHAUL) backhaul="$backhaul $ath" ;;
+        esac
+        printf '%s:AP:%s:%s\n' "$role" "$wifi" "$ath"
+    done <"$ROOT/tmp/wifi_topology"
+}
+
+# Sets `mac`, `ip` and `record` from the router's record of satellite $1, or
+# fails after the last one. The record also holds the serial number: long plain
+# words are left out, and anything else of unknown shape becomes "?".
+read_satellite() {
+    mac= ip= record=
+    raw=$(config get "satellite$1" 2>/dev/null)
+    raw=${raw%%"$NL"*}
+    set -- $raw
+    [ $# -gt 0 ] || return 1
+    case $1 in $MAC) ;; *) return 0 ;; esac
+    mac=$1
+    if [ $# -gt 1 ] && is_ipv4 "$2"; then ip=$2; fi
+    for field in "$@"; do
+        case $field in
+            $MAC | 2.4GHz | 2.4G) ;;
+            *[!A-Za-z0-9._-]*) field='?' ;;
+            -[0-9] | -[0-9][0-9] | -[0-9][0-9][0-9]) ;;
+            V[0-9]*.*) ;;
+            *[!A-Za-z0-9]*) is_ipv4 "$field" || field='?' ;;
+            ??????????*) continue ;;
+        esac
+        record="$record${record:+ }$field"
+    done
+}
+
+first_line() {
+    line=
+    [ ! -r "$1" ] || read -r line <"$1"
+    printf '%s\n' "$line"
+}
+
+modified() {
+    t=$(date -r "$1" +%s 2>/dev/null)
+    printf '%s' "${t:-0}"
+}
+
+ping_satellite() {
+    reply=
+    IFS=$NL
+    for line in $(ping -c1 -W1 "$2" 2>/dev/null); do
+        case $line in *"bytes from"*) reply=$line$NL ;; esac
+    done
+    # One write, so that pings running side by side cannot mix their lines.
+    printf '@@satping %s\n%s' "$1" "$reply"
+}
+
+radio() {
+    # iwconfig prints the Wi-Fi name before the frequency and the key after it.
+    f=$(iwconfig "$1" 2>/dev/null)
+    f=${f##*Frequency[:=]}
+    f=${f%%[!0-9.]*}
+    case $f in
+        [2-7].[0-9] | [2-7].[0-9][0-9] | [2-7].[0-9][0-9][0-9]) f=$f$NL ;;
+        *) f= ;;
+    esac
+    printf '@@radio %s\n%s@@sta %s\n' "$1" "$f" "$1"
+
+    IFS=$NL
+    for line in $(wlanconfig "$1" list sta 2>/dev/null); do
+        case $line in
+            $MAC" "* | $MAC"$TAB"*)
+                m=${line%%[!0123456789abcdefABCDEF:]*}
+                case " $stations " in *" $m "*) ;; *) stations="$stations $m" ;; esac
+                ;;
+            ADDR* | SNR* | " SNR"* | "$TAB"SNR*) ;;
+            *) continue ;;
+        esac
+        printf '%s\n' "$line"
+    done
+    IFS=$WS
+}
+
+counters() {
+    printf '@@ap %s\n' "$1"
+    IFS=$NL
+    for line in $(apstats -s -m "$1" 2>/dev/null); do
+        case $line in
+            "Tx Success Data Bytes "* | "Rx Data Bytes "* | "Average Tx Rate (kbps)"* | "Average Rx Rate (kbps)"* | \
+                "Rx RSSI "* | "Band Width "* | "chainmask (NSS)"*) printf '%s\n' "$line" ;;
+        esac
+    done
+    IFS=$WS
+}
+
+# Only the listed fields of the router's device list. A line break in a device
+# name must not start a line of its own, and quotes are not worth the trouble.
+devices() {
+    awk '
+        BEGIN {
+            RS = "}"; FS = "\""
+            n = split("DeviceMAC DeviceIP DeviceName DeviceTypeName DeviceModel ConnectionInterface ConnAPMac", k, " ")
+            for (i = 1; i <= n; i++) keep[k[i]] = 1
+        }
+        {
+            $0 = held $0
+            gsub(/[\r\n\t]/, " ")
+            gsub(/\\\\/, "/")
+            gsub(/\\"/, "\047")
+            held = ""
+            if (NF < 2) next
+            # An open quote: this brace belongs to a name.
+            if (NF % 2 == 0) { held = $0 "}"; next }
+            out = ""; ok = 0
+            for (i = 2; i < NF; ) {
+                if ($(i + 1) !~ /^ *: *$/) { i += 2; continue }
+                if ($i in keep) {
+                    out = out (out == "" ? "" : ",\n") "        \"" $i "\": \"" $(i + 2) "\""
+                    if ($i == "DeviceMAC") ok = 1
+                }
+                i += 4
+            }
+            if (ok) printf "%s    {\n%s\n    }", (count++ ? ",\n" : "[\n"), out
+        }
+        END { if (count) print "\n]" }
+    ' "$1"
+}
+
+poll() {
+    printf '@@phoniquiti 1\n@@sys\n'
+    first_line "$ROOT/proc/uptime"
+    first_line "$ROOT/proc/loadavg"
+    first_line "$ROOT/proc/stat"
+    free 2>/dev/null | while read -r line; do
+        case $line in Mem:*) printf '%s\n' "$line" ;; esac
+    done
+
+    printf '@@internet\n'
+    if routes=$(ip route 2>/dev/null); then
+        case $NL$routes in *"${NL}default "*) echo 1 ;; *) echo 0 ;; esac
+    fi
+
+    printf '@@topology\n'
+    read_topology
+    stations=
+    for r in $normal $backhaul; do radio "$r"; done
+    for m in $stations; do counters "$m"; done
+
+    satellites=
+    n=1
+    while [ "$n" -le 8 ] && read_satellite "$n"; do
+        [ -z "$record" ] || printf '@@satellite %s\n%s\n' "$n" "$record"
+        [ -z "$ip" ] || satellites="$satellites $mac=$ip"
+        n=$((n + 1))
+    done
+    # Together, because each one that is gone takes a second.
+    for s in $satellites; do ping_satellite "${s%=*}" "${s#*=}" & done
+    wait
+
+    f=$ROOT/tmp/netscan/satellite_attached_dev
+    if [ -r "$f" ]; then
+        printf '@@satdevices %s\n' "$(modified "$f")"
+        awk '!/^@@/' "$f"
+    fi
+
+    set +f
+    set -- "$ROOT"/tmp/soapclient/link_rate/*
+    set -f
+    for f in "$@"; do
+        [ -r "$f" ] || continue
+        # Named after the satellite, with or without the colons.
+        m=${f##*/}
+        case $m in
+            $MAC) ;;
+            $x$x$x$x$x$x$x$x$x$x$x$x)
+                left=$m m=
+                while [ -n "$left" ]; do
+                    rest=${left#??}
+                    m=$m${m:+:}${left%"$rest"}
+                    left=$rest
+                done
+                ;;
+            *) continue ;;
+        esac
+        printf '@@linkrate %s %s\n' "$m" "$(modified "$f")"
+        m=
+        while read -r m tx rx rest || [ -n "$m" ]; do
+            case $m in $MAC) printf '%s %s %s\n' "$m" "$tx" "$rx" ;; esac
+        done <"$f"
+    done
+
+    f=$ROOT/tmp/netscan/attach_online_device
+    if [ -r "$f" ]; then
+        printf '@@devices %s\n' "$(modified "$f")"
+        devices "$f"
+    fi
+
+    printf '@@leases\n'
+    f=$ROOT/tmp/udhcpd_clients
+    if [ -r "$f" ]; then
+        m=
+        while IFS=';' read -r m ip name rest || [ -n "$m" ]; do
+            case $m in $MAC) printf '%s;%s;%s\n' "$m" "$ip" "$name" ;; esac
+        done <"$f"
+    fi
+
+    # Strict, so that other chatter does not push the drops out of the 20.
+    printf '@@satlog\n'
+    grep -E ' satellite [0-9A-Fa-f:]{17} (disconnect|reconnect)' "$ROOT/tmp/log/soapclient/soap_agent" 2>/dev/null |
+        tail -n 20
+
+    printf '@@end\n'
+}
+
+reboot_satellite() {
+    want=$(lower "$1")
+    n=1
+    while [ "$n" -le 8 ] && read_satellite "$n"; do
+        if [ -n "$mac" ] && [ "$(lower "$mac")" = "$want" ]; then
+            [ -n "$ip" ] || fail "the router has no address for this satellite"
+            # The same program can also reset a satellite to factory settings.
+            # "Reboot" stays a literal: nothing from the request may reach -s.
+            "$ROOT/usr/sbin/soapclient" -a "$ip" -p 80 -m "$mac" -s Reboot >/dev/null 2>&1 ||
+                fail "the satellite did not take the request"
+            echo ok
+            return
+        fi
+        n=$((n + 1))
+    done
+    fail "the router has no such satellite"
+}
+
+reboot_router() {
+    echo ok
+    (
+        trap '' HUP
+        sleep 1
+        exec reboot
+    ) </dev/null >/dev/null 2>&1 &
+}
+
+kick() {
+    want=$(lower "$1")
+    read_topology >/dev/null
+    for r in $normal; do
+        # Never where a satellite could be.
+        case " $backhaul " in *" $r "*) continue ;; esac
+        for m in $(wlanconfig "$r" list sta 2>/dev/null | tr ABCDEF abcdef); do
+            [ "$m" = "$want" ] || continue
+            iwpriv "$r" kickmac "$want" >/dev/null 2>&1 || fail "the router did not disconnect it"
+            echo ok
+            return
+        done
+    done
+    fail "this device is not on the router's own Wi-Fi"
+}
+
+request=${SSH_ORIGINAL_COMMAND-}
+unset SSH_ORIGINAL_COMMAND
+# Each pattern has to match the whole request, line breaks included.
+case $request in
+    poll) poll ;;
+    reboot-router) reboot_router ;;
+    "reboot-satellite "$MAC) reboot_satellite "${request#reboot-satellite }" ;;
+    "kick "$MAC) kick "${request#kick }" ;;
+    *)
+        echo refused >&2
+        exit 2
+        ;;
+esac
+exit 0
