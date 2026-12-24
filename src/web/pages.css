@@ -1,0 +1,83 @@
+/* The pages beside the overview: device, internet, Wi-Fi, router, timeline. */
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(9rem, 1fr)); gap: .8rem 1rem; margin: 0; }
+.tile dt { font-size: .8125rem; }
+.tile dd { margin: 0; }
+.tile .value { font-size: 1.0625rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.hint { font-size: .8125rem; }
+
+/* One device */
+#device .card-top a, #main .link { color: var(--text); }
+#device .buttons { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5rem; }
+#device .label-form { max-width: 30rem; }
+#device .label-form .buttons { justify-content: flex-end; }
+#device dd { overflow-wrap: anywhere; }
+.feed.dated .line { grid-template-columns: 8.5rem 1rem minmax(0, 1fr); }
+.feed.dated ul { max-height: 24rem; overflow: auto; }
+/* One lane alone needs no title. It lines up with the charts below it. */
+.lanes.bare .lane-axis, .lanes.bare .lane { margin: 0 10px 0 46px; }
+.lanes.bare .lane { grid-template-columns: minmax(0, 1fr); }
+.lanes.bare .lane-title { display: none; }
+
+/* The internet */
+#internet-now .body, #internet-log .body { display: grid; gap: 1rem; }
+#internet-now .state { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; }
+#internet-now .strips { display: grid; gap: .9rem; }
+#main > .off { display: none; }
+.log { margin: 0; padding: 0; list-style: none; }
+#internet-log .log li {
+  display: grid; grid-template-columns: 8.5rem minmax(0, 1fr) auto; gap: .1rem .75rem; padding: .5rem 0;
+  border-top: 1px solid var(--line);
+}
+#internet-log .when { color: var(--soft); }
+#internet-log .end { display: flex; align-items: center; gap: .5rem; }
+#internet-log .total { font-weight: 600; }
+#internet-speed .hint { margin-top: .5rem; }
+
+/* Wi-Fi */
+.radios { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: 1rem; }
+.radio { display: grid; align-content: start; gap: .45rem; padding: .9rem; border: 1px solid var(--line); border-radius: 8px; }
+.radio-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .3rem .6rem; }
+.radio .number { font-size: 1.5rem; font-weight: 650; line-height: 1.2; }
+.air { display: flex; gap: 2px; height: 10px; border-radius: 99px; overflow: hidden; background: var(--line); }
+.air i { display: block; height: 100%; }
+.air .own { background: var(--series-1); }
+.air .others { background: var(--series-2); }
+#wifi-now .hint { margin-top: .9rem; }
+#wifi-past[data-off="true"] { display: none; }
+
+/* The jacks */
+.units { display: grid; gap: 1.25rem; margin-bottom: 1rem; }
+.unit { display: grid; gap: .6rem; }
+.jacks { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 13.5rem), 1fr)); gap: .75rem; margin: 0; padding: 0; list-style: none; }
+.jack { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .75rem; padding: .7rem; border: 1px solid var(--line); border-radius: 8px; }
+#router-ports .hint { margin-top: .5rem; }
+.jack-name { color: var(--soft); font-size: .8125rem; }
+.jack-speed { font-weight: 600; }
+.jack-who { display: grid; }
+.jack-who a { color: var(--text); font-size: .875rem; text-decoration: none; }
+.jack-who a:hover { text-decoration: underline; }
+.jack .numbers { font-size: .8125rem; text-wrap: balance; }
+.jack .face { fill: var(--raised); stroke: var(--line-strong); }
+.jack .hole { fill: var(--page); stroke: var(--line-strong); }
+.jack .contacts { fill: none; stroke: var(--soft); stroke-width: 1.4; opacity: .7; }
+.jack .plugged { fill: var(--lit); }
+.jack .lamp-light { fill: var(--lit); }
+.jack.empty .jack-speed { color: var(--soft); font-weight: 400; }
+.jack.empty .plugged { display: none; }
+.fast { --lit: var(--series-1); }
+.full { --lit: var(--good); }
+.slow { --lit: var(--warning); }
+.empty { --lit: var(--line-strong); }
+.lamp { width: 10px; height: 10px; border-radius: 50%; background: var(--lit); }
+#router-now .buttons { margin-top: 1rem; }
+
+/* The timeline */
+#timeline .body { display: grid; gap: .9rem; }
+#timeline .body > * { min-width: 0; }
+#timeline .waiting .lanes, #timeline .body.waiting { opacity: .7; }
+
+@media (max-width: 40rem) {
+  .feed.dated .line { grid-template-columns: 7.6rem 1rem minmax(0, 1fr); }
+  #internet-log .log li { grid-template-columns: minmax(0, 1fr) auto; }
+  #internet-log .when { grid-column: 1 / -1; font-size: .8125rem; }
+}

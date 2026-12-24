@@ -23,7 +23,13 @@ known data and must be shown greyed out, with `freshness.error`.
   "freshness": {"now": 1768440000, "last_good_poll": 1768439995, "age_s": 5,
                 "stale": false, "stale_after_s": 30, "error": null, "problems": []},
   "router": {"reachable": true, "internet": true, "uptime_s": 384692, "load1": 2.4,
-             "cpu_pct": 11.9, "mem_pct": 47.7},
+             "cpu_pct": 11.9, "mem_pct": 47.7, "temperature_c": 64.0,
+             "down_mbps": 19.4, "up_mbps": 2.1,
+             "ports": [{"port": 1, "internet": true, "link_mbps": 2500, "to_mbps": 2.1, "from_mbps": 19.4}],
+             "radios": [{"chip": "wifi1", "band": "2.4", "channel": 11, "for_devices": true,
+                         "for_satellites": true, "own_pct": 5.0, "others_pct": 46.0,
+                         "networks": 14, "client_count": 4}]},
+  "internet": {"answers": true, "ms": 10.4, "since": 1768430000, "fault": null},
   "satellites": [{
     "mac": "00:00:5e:00:53:10", "name": "Upstairs", "ip": "192.168.1.24",
     "model": "SXS80", "firmware": "V4.3.3.200", "state": "up", "since": 1768430000,
@@ -38,7 +44,7 @@ known data and must be shown greyed out, with `freshness.error`.
     "automatic": {"name": "EXAMPLE-55", "name_source": "router", "kind": "tv", "kind_source": "announced"},
     "hostname": "EXAMPLE-55", "announced_name": "Living room", "model": "Example TV 55",
     "maker": "Example", "ip": "192.168.1.60", "satellite": "00:00:5e:00:53:10",
-    "link": "wifi", "band": "5", "tx_mbps": 866, "rx_mbps": 866, "signal_dbm": null,
+    "link": "wifi", "band": "5", "port": null, "here": {"since": 1768433400, "witnessed": true}, "tx_mbps": 866, "rx_mbps": 866, "signal_dbm": null,
     "signal_score": 56, "connected_s": 6600, "tx_bytes": null, "rx_bytes": null,
     "is_new": false, "private_mac": false, "first_seen": 1768000000
   }]
@@ -55,6 +61,22 @@ known data and must be shown greyed out, with `freshness.error`.
 - `automatic`: the name and kind without the owner's.
 - `model` and `announced_name` are what the device answered when it was asked.
   The router's own guesses at models and types are not used.
+- `port`: the jack a wired device is on, at its own unit. `tx_mbps` and
+  `rx_mbps` of a wired device are that jack's speed; behind a switch, several
+  devices share it.
+- `connected_s` is what the router or the satellite reports, and they do that
+  for Wi-Fi only. `here` is what Phoniquiti saw by itself: connected `since`
+  then, or, if `witnessed` is false, at least since then, because the device was
+  there when the watching began.
+- `router.internet` is the router's word: it has a route to somewhere.
+  `internet` is Phoniquiti's own check, or null if it is off or has not
+  finished once. `fault`: `router` (it does not answer), `cable` (nothing on
+  its internet jack), `provider` (everything up to there works).
+- `ports`: `to_mbps` leaves the router through that jack. `link_mbps` is 0 if
+  nothing is plugged in. `own_pct` and `others_pct` say for how much of the
+  time the channel is taken, by this network and by others.
+- `temperature_c`, the speeds, `ports` and the numbers in `radios` need the
+  router script of 0.0.0.6 or later. Before that they are null or empty.
 - Clients are sorted by name. A satellite is not a client.
 
 ### `GET /api/history/backhaul?satellite=<mac>&hours=24`
@@ -67,7 +89,48 @@ first. `hours` is 1 to 720. More than 1500 points are merged into equal steps
 `days` is 1 to 3650. `{"outages": [Outage, ...]}`, newest first. `ended_at` is null while it lasts.
 
 ### `GET /api/events?limit=100`
-`{"events": [Event, ...]}`, newest first. `limit` is 1 to 500.
+`{"events": [Event, ...]}`, newest first. `limit` is 1 to 2000. `from` and `to`
+narrow it to a time, `mac` to one device or satellite.
+
+### `GET /api/devices?days=30`
+`{"devices": [{"mac", "name", "kind", "first_seen", "last_seen"}, ...]}`:
+everybody who was here in that time, connected now or not.
+
+### `GET /api/devices/<mac>/history?hours=24`
+```json
+{"device": {"mac": "...", "name": "...", "kind": "phone", "first_seen": 1768000000, "last_seen": 1768440000},
+ "from": 1768353900, "to": 1768440300, "step_s": 300,
+ "points": [{"ts": 1768440000, "online": 1.0, "satellite": null,
+             "signal": {"min": -58, "avg": -55, "max": -52}, "tx_bytes": 8100000, "rx_bytes": 910000}]}
+```
+
+`hours` is 1 to 720. `online` is the part of the step it was there. Times
+without a point are those when nobody watched. `signal` is in dBm at the router
+and a score from 0 to 100 at a satellite. Traffic is known only on the router's
+own Wi-Fi. `404` for a device never seen.
+
+### `GET /api/router?hours=24`
+`{"from", "to", "step_s", "points": [{"ts", "down", "up", "temperature_c"}],
+"air_step_s", "air": [{"chip", "points": [{"ts", "own", "others"}]}]}`. `hours`
+is 1 to 720. `down` and `up` are the internet jack's Mbit/s, `own` and `others`
+percent of the time, all as `min`, `avg` and `max`.
+
+### `GET /api/internet?hours=24`
+```json
+{"enabled": true, "checks": ["1.1.1.1:443", "8.8.8.8:443"], "every_s": 10,
+ "from": 1768353660, "to": 1768440060, "step_s": 60,
+ "points": [{"ts": 1768440000, "tries": 6, "failed": 0, "ms": {"min": 9.1, "avg": 10.4, "max": 13.0}}],
+ "outages": [{"id": 3, "started_at": 1768400000, "ended_at": 1768400360, "fault": "provider"}],
+ "summary": {"watched_s": 86400, "out_s": 360, "ms": 10.6}}
+```
+
+`hours` is 1 to 720.
+
+### `GET /api/timeline?hours=24`
+Who was where and what was out, as stretches of time: `internet` (`fault`),
+`router` (when it did not answer), `satellites` (each with `spans` of a
+`state`), `devices` (each with `spans` on a `satellite`, null for the router),
+and `unwatched`. `hours` is 1 to 168; `to` moves the end into the past.
 
 ### `GET /api/speedtest?hours=24`
 `hours` is 1 to 720.

@@ -74,6 +74,12 @@
   #clients [data-sort="speed"] td.speed, #clients [data-sort="time"] td.time { display: block; }
 }
 
+.absent { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: .6rem 1.5rem; margin: 0; padding: 0; list-style: none; }
+.absent li { display: grid; }
+.absent a { color: var(--text); font-weight: 600; text-decoration: none; }
+.absent a:hover { text-decoration: underline; }
+.absent .soft { font-size: .8125rem; }
+
 .device { display: grid; gap: .75rem; }
 .device .note { padding: .5rem .75rem; border-left: 4px solid var(--warning); background: var(--raised); }
 .device .old { opacity: .6; }

@@ -90,10 +90,12 @@ function judge(state, stale, silent) {
   }
 
   const dark = state.satellites.filter((s) => s.state === "hung" || s.state === "down");
-  const offline = state.router.internet === false;
+  // The router's word counts only if nobody checks.
+  const checked = state.internet;
+  const offline = checked ? !checked.answers : state.router.internet === false;
   if (offline || dark.length) {
     const clauses = dark.map((s) => [name(s.name), ...darkWords(s)]);
-    if (offline) clauses.unshift(["The internet is out"]);
+    if (offline) clauses.unshift([`The internet is out${checked ? FAULTS[checked.fault] : ""}`]);
     const title = offline
       ? "The internet is out"
       : dark.length > 1 ? `${dark.length} satellites are out` : `${dark[0].name} is ${dark[0].state}`;
@@ -112,10 +114,17 @@ function judge(state, stale, silent) {
 
   const unseen = state.satellites.filter((s) => s.state === "unknown");
   if (unseen.length) return say("unknown", null, "Nothing is known yet about ", ...list(unseen), ".");
-  return state.router.internet === null
+  return !checked && state.router.internet === null
     ? say("good", null, "The home network works; the internet is not reported.")
     : say("good", null, "Everything works.");
 }
+
+/** Where it is broken. */
+const FAULTS = {
+  router: ": the router does not answer",
+  cable: ": no signal on the cable to the modem",
+  provider: " beyond your router: the modem or the provider",
+};
 
 function darkWords(s) {
   const when = has(s.since) ? ` since ${since(s.since).replace(/^at /, "")}` : "";
@@ -161,19 +170,27 @@ function factList() {
     };
   };
   const internet = fact("Internet");
+  const down = fact("Download now");
+  const up = fact("Upload now");
   const devices = fact("Devices");
   const uptime = fact("Router up for");
   const cpu = fact("Processor load");
   const memory = fact("Memory in use");
+  const heat = fact("Temperature");
   const percent = (n) => (has(n) ? `${Math.round(n)}%` : "");
   return {
     element,
-    show({ router, clients }) {
-      internet(has(router.internet) ? (router.internet ? "Works" : "Out") : "Not reported");
+    show({ router, clients, internet: checked }) {
+      const answers = checked ? checked.answers : router.internet;
+      const ms = checked && has(checked.ms) ? `, ${Math.round(checked.ms)} ms` : "";
+      internet(has(answers) ? (answers ? `Works${ms}` : "Out") : "Not reported");
+      down(has(router.down_mbps) ? `${fmt.rate(router.down_mbps)} Mbps` : "");
+      up(has(router.up_mbps) ? `${fmt.rate(router.up_mbps)} Mbps` : "");
       devices(fmt.number(clients.length));
       uptime(fmt.duration(router.uptime_s));
       cpu(percent(router.cpu_pct));
       memory(percent(router.mem_pct));
+      heat(has(router.temperature_c) ? `${Math.round(router.temperature_c)} °C` : "");
     },
   };
 }

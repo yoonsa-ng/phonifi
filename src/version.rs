@@ -3,4 +3,4 @@
 //! A shipped release has three.
 
 /// The full version, shown in the log, `/health` and the page.
-pub const VERSION: &str = "0.0.0.5";
+pub const VERSION: &str = "0.0.0.6";

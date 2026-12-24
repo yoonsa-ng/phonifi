@@ -45,6 +45,14 @@ wired_limit_mbps = 940
 # container with its own network is not seen.
 skip_while_in_use = []
 
+# Whether the internet answers, and how fast: Phoniquiti opens a connection to
+# one of these addresses and closes it again, without sending anything. Leave
+# the section out and only the router's own word is shown. Other addresses must
+# be allowed in the service file as well, see IPAddressAllow there.
+[internet]
+check = ["1.1.1.1:443", "8.8.8.8:443"]
+every_s = 10
+
 # Buttons that act on the network. Each stays off until you turn it on.
 [controls]
 disconnect = false

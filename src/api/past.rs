@@ -101,6 +101,15 @@ fn stretches(slots: &[DeviceSlot], watched: &[Ts]) -> (i64, Vec<Stretch>) {
 // The router
 // ---------------------------------------------------------------------------
 
+/// Two digits after the point are more than anybody can see.
+fn round(v: f32) -> f32 {
+    (v * 100.0).round() / 100.0
+}
+
+fn tidy(v: Option<MinAvgMax>) -> Option<MinAvgMax> {
+    v.map(|v| MinAvgMax { min: round(v.min), avg: round(v.avg), max: round(v.max) })
+}
+
 async fn router(State(s): State<AppState>, params: Params) -> Answer {
     let hours = number(&readable(params)?, "hours", 24, 1..=720)?;
     let to = (now().div_euclid(60) + 1) * 60;
@@ -108,16 +117,18 @@ async fn router(State(s): State<AppState>, params: Params) -> Answer {
     let (minutes, air) =
         history(&s, move |store| Ok((store.router_minutes(from, to)?, store.air_minutes(from, to)?))).await?;
 
-    let step = step_for(&minutes, 60, |m| m.ts);
+    // Five minutes are as fine as a day can be drawn, and a tenth of the bytes.
+    let finest = if hours > 6 { 300 } else { 60 };
+    let step = step_for(&minutes, 60, |m| m.ts).max(finest);
     let points: Vec<_> = minutes
         .chunk_by(|a, b| a.ts.div_euclid(step) == b.ts.div_euclid(step))
         .map(|g| {
             let heat: Vec<f32> = g.iter().filter_map(|m| m.temperature_c).collect();
             json!({
                 "ts": g[0].ts.div_euclid(step) * step,
-                "down": blend(g.iter().map(|m| (m.down, 1))),
-                "up": blend(g.iter().map(|m| (m.up, 1))),
-                "temperature_c": (!heat.is_empty()).then(|| heat.iter().sum::<f32>() / heat.len() as f32),
+                "down": tidy(blend(g.iter().map(|m| (m.down, 1)))),
+                "up": tidy(blend(g.iter().map(|m| (m.up, 1)))),
+                "temperature_c": (!heat.is_empty()).then(|| round(heat.iter().sum::<f32>() / heat.len() as f32)),
             })
         })
         .collect();
@@ -126,7 +137,7 @@ async fn router(State(s): State<AppState>, params: Params) -> Answer {
     for (ts, a) in air {
         chips.entry(a.chip.clone()).or_default().push((ts, a));
     }
-    let air_step = chips.values().map(|rows| step_for(rows, 60, |r| r.0)).max().unwrap_or(60);
+    let air_step = chips.values().map(|rows| step_for(rows, 60, |r| r.0)).max().unwrap_or(60).max(finest);
     let air: Vec<_> = chips
         .into_iter()
         .map(|(chip, rows)| {
@@ -135,8 +146,8 @@ async fn router(State(s): State<AppState>, params: Params) -> Answer {
                 .map(|g| {
                     json!({
                         "ts": g[0].0.div_euclid(air_step) * air_step,
-                        "own": blend(g.iter().map(|m| (Some(m.1.own), 1))),
-                        "others": blend(g.iter().map(|m| (Some(m.1.others), 1))),
+                        "own": tidy(blend(g.iter().map(|m| (Some(m.1.own), 1)))),
+                        "others": tidy(blend(g.iter().map(|m| (Some(m.1.others), 1)))),
                     })
                 })
                 .collect();

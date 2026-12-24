@@ -103,6 +103,82 @@ export function every(ms, fn) {
   document.addEventListener("visibilitychange", run);
 }
 
+// ---------------------------------------------------------------------------
+// Pages
+// ---------------------------------------------------------------------------
+
+/** What stands in the bar, in this order: page and title. */
+const PAGES = [
+  ["overview", "Overview"],
+  ["devices", "Devices"],
+  ["internet", "Internet"],
+  ["wifi", "Wi-Fi"],
+  ["router", "Router"],
+  ["timeline", "Timeline"],
+];
+const MAC = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/;
+
+/** The page in the address. "#/devices/<mac>" is the page "device" about that one. */
+export function here() {
+  const [page, about = ""] = location.hash.replace(/^#\/?/, "").toLowerCase().split("/");
+  if (page === "devices" && MAC.test(about)) return { page: "device", arg: about };
+  return { page: PAGES.some(([p]) => p === page) ? page : "overview", arg: null };
+}
+
+const turned = new Set();
+
+/** Calls `fn({ page, arg })` now, and whenever another page is opened. */
+export function onPage(fn) {
+  turned.add(fn);
+  fn(here());
+}
+
+/** Runs `fn(arg)` when this page is opened, and every `ms` while somebody looks at it. */
+export function whileOn(page, ms, fn) {
+  let last = 0;
+  const run = (now) => {
+    const { page: open, arg } = here();
+    if (document.hidden || open !== page || (!now && Date.now() - last < ms - 50)) return;
+    last = Date.now();
+    fn(arg);
+  };
+  onPage(() => run(true));
+  setInterval(() => run(false), Math.min(ms, 1000));
+  document.addEventListener("visibilitychange", () => run(false));
+}
+
+/** Fills the bar and shows the panels of the page that is open. */
+export function startPages(bar) {
+  const links = PAGES.map(([page, title]) => {
+    const link = el("a", "", title);
+    link.href = page === "overview" ? "#/" : `#/${page}`;
+    return link;
+  });
+  bar.append(...links);
+  onPage(({ page }) => {
+    const top = page === "device" ? "devices" : page;
+    links.forEach((link, i) => {
+      if (PAGES[i][0] !== top) return link.removeAttribute("aria-current");
+      link.setAttribute("aria-current", "page");
+      // On a phone the bar is wider than the screen.
+      bar.scrollLeft = link.offsetLeft - (bar.clientWidth - link.offsetWidth) / 2;
+    });
+    // Not `hidden`: some panels hide themselves while they have nothing to say.
+    for (const s of document.querySelectorAll("#main > section")) s.classList.toggle("elsewhere", s.dataset.page !== page);
+  });
+  addEventListener("hashchange", () => {
+    const now = here();
+    for (const fn of turned) {
+      try {
+        fn(now);
+      } catch (e) {
+        console.error(e);
+      }
+    }
+    scrollTo(0, 0);
+  });
+}
+
 export function start() {
   every(STATE_EVERY_MS, () => busy || refresh());
   every(1000, () => {
@@ -166,6 +242,28 @@ export function svg(tag, attributes = {}, ...children) {
 /** A name from outside. `bdi` keeps right-to-left tricks inside it. */
 export const name = (text) => el("bdi", "name", text);
 
+/** Unchanged text is left alone, so that a selection survives and nothing is read out twice. */
+export function put(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
+/** Hides or shows an element. If it had the focus, `next` gets it. */
+export function toggle(node, visible, next) {
+  if (!visible && node.contains(document.activeElement)) next.focus();
+  node.hidden = !visible;
+}
+
+/** Puts `nodes` into `parent` in this order and moves only what is out of place. */
+export function arrange(parent, nodes) {
+  const focused = document.activeElement;
+  nodes.forEach((n, i) => {
+    if (parent.children[i] !== n) parent.insertBefore(n, parent.children[i] || null);
+  });
+  while (parent.children.length > nodes.length) parent.lastElementChild.remove();
+  // A moved element loses the focus.
+  if (focused !== document.activeElement && focused.isConnected) focused.focus({ preventScroll: true });
+}
+
 /** A small labelled mark. `kind`: good, warning, serious, critical or "". */
 export const chip = (text, kind = "") => el("span", `chip ${kind}`, text);
 
@@ -177,13 +275,14 @@ export function button(label, onClick, className = "") {
 }
 
 /** A card on the page. `tools` is the space at the right of its title. */
-export function panel(id, title, { wide = false } = {}) {
+export function panel(id, title, { wide = false, page = "overview" } = {}) {
   const heading = el("h2", "", title);
   heading.id = `${id}-title`;
   const tools = el("div", "tools");
   const body = el("div", "body");
   const section = el("section", wide ? "card wide" : "card", el("div", "card-top", heading, tools), body);
   section.id = id;
+  section.dataset.page = page;
   section.setAttribute("aria-labelledby", heading.id);
   document.getElementById("main").append(section);
   return { section, heading, tools, body };
@@ -262,6 +361,8 @@ export const fmt = {
   day: (ts) => new Date(ts * 1000).toLocaleDateString([], DAY),
   dateTime: (ts) => new Date(ts * 1000).toLocaleString([], { ...DAY, ...HOUR }),
   number: (n) => n.toLocaleString("en-US"),
+  /** 0.4, 19.8 or 245: as many digits as mean something. */
+  rate: (n) => (n < 0.05 ? "0" : n < 99.95 ? n.toFixed(1) : Math.round(n).toLocaleString("en-US")),
   /** 1,921 Mbps */
   mbps: (n) => (has(n) ? `${Math.round(n).toLocaleString("en-US")} Mbps` : ""),
   bytes(n) {
@@ -281,6 +382,13 @@ export const STATES = {
   hung: { label: "Hung", kind: "critical", text: "Connected, but nothing behind it answers" },
   down: { label: "Down", kind: "critical", text: "Gone from the network" },
   unknown: { label: "Unknown", kind: "", text: "The router cannot be asked" },
+};
+
+/** Where the internet was broken. */
+export const FAULTS = {
+  router: { label: "The router did not answer", text: "The router itself was gone or restarting." },
+  cable: { label: "No signal from the modem", text: "The cable to the modem was out, or the modem was off." },
+  provider: { label: "The modem or the provider", text: "The router and its cable to the modem worked, but nothing beyond answered." },
 };
 
 /** Why a satellite is not simply up. */

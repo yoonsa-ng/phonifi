@@ -1,266 +1,9 @@
-// The devices: the table, and one device's details.
+// The devices: the table, and those that are not connected now.
 import {
-  button, chip, el, facts, fmt, has, live, name, onState, openDialog, placeOf, post, refresh, signal, svg, toast,
+  arrange, ask, button, chip, el, fmt, has, live, name, onState, placeOf, put, signal, svg, toggle, whileOn,
 } from "./core.js";
-import { controlButton } from "./controls.js";
-import { allKinds, kindLabel } from "./kinds.js";
-
-const SIGNAL_WORDS = ["Very weak", "Weak", "Fair", "Good", "Very good"];
-const PRIVATE = "Phones change this address on purpose, so a phone you know can look new again.";
-
-/** Marked as known here. The server's own data follows within a minute. */
-const known = new Set();
-const isNew = (c) => c.is_new && !known.has(c.mac);
-
-const linkText = (c) => (c.link === "wired" ? "Cable" : c.band ? `Wi-Fi ${c.band} GHz` : "Wi-Fi");
-
-/** Unchanged text is left alone, so that a selection survives. */
-function put(node, text) {
-  if (node.textContent !== text) node.textContent = text;
-}
-
-/** Hides or shows an element. If it had the focus, `next` gets it. */
-function toggle(node, visible, next) {
-  if (!visible && node.contains(document.activeElement)) next.focus();
-  node.hidden = !visible;
-}
-
-/** Puts `nodes` into `parent` in this order and moves only what is out of place. */
-export function arrange(parent, nodes) {
-  const focused = document.activeElement;
-  nodes.forEach((n, i) => {
-    if (parent.children[i] !== n) parent.insertBefore(n, parent.children[i] || null);
-  });
-  while (parent.children.length > nodes.length) parent.lastElementChild.remove();
-  // A moved element loses the focus.
-  if (focused !== document.activeElement && focused.isConnected) focused.focus({ preventScroll: true });
-}
-
-/** Takes the "new" mark off these devices. */
-async function acknowledge(macs) {
-  macs.forEach((mac) => known.add(mac));
-  changed();
-  const answers = await Promise.allSettled(macs.map((mac) => post(`/api/devices/${mac}/acknowledge`)));
-  const failed = answers.filter((a) => a.status === "rejected");
-  if (!failed.length) return;
-  answers.forEach((a, i) => a.status === "rejected" && known.delete(macs[i]));
-  changed();
-  toast(`That did not work. ${failed[0].reason.message}`, "critical");
-}
-
-function changed() {
-  showTable();
-  if (showWindow) showWindow();
-}
-
-// ---------------------------------------------------------------------------
-// One device
-// ---------------------------------------------------------------------------
-
-const NAMED_BY = {
-  owner: "you",
-  alias: "your file of names",
-  router: "the router's list of devices",
-  dhcp: "the device itself, when it joined",
-  announced: "the device itself",
-  mac: "nobody: this is its MAC address",
-};
-
-const KNOWN_BY = {
-  owner: "you picked it",
-  announced: "the device says so",
-  name: "a guess from its name",
-  maker: "a guess from its maker",
-};
-
-/** "Laptop, a guess from its name" */
-const kindText = (c) => (c.kind ? `${kindLabel(c.kind)} (${KNOWN_BY[c.kind_source]})` : "");
-/** Another name of the device, unless it is the one on top. */
-const alsoNamed = (text, c) => (text && text !== c.name ? text : "");
-
-function since(c) {
-  const poll = live.state.freshness.last_good_poll;
-  if (!has(c.connected_s) || !has(poll)) return "";
-  return `${fmt.dateTime(poll - c.connected_s)} (${fmt.duration(c.connected_s)})`;
-}
-
-function firstSeen(c) {
-  if (!has(c.first_seen)) return "";
-  const year = new Date(c.first_seen * 1000).getFullYear();
-  return fmt.dateTime(c.first_seen) + (year === new Date().getFullYear() ? "" : `, ${year}`);
-}
-
-function signalText(c) {
-  const s = signal(c);
-  return s ? `${SIGNAL_WORDS[s.level]} (${s.text})` : "";
-}
-
-const FACTS = [
-  ["Type", kindText],
-  ["Model", (c) => c.model || ""],
-  ["Maker", (c) => c.maker || ""],
-  ["Connected to", (c) => placeOf(c)],
-  ["Link", linkText],
-  ["Signal", signalText],
-  ["Link speed to it", (c) => fmt.mbps(c.tx_mbps)],
-  ["Link speed from it", (c) => fmt.mbps(c.rx_mbps)],
-  ["Connected since", since],
-  ["Data to it since then", (c) => fmt.bytes(c.tx_bytes)],
-  ["Data from it since then", (c) => fmt.bytes(c.rx_bytes)],
-  ["Address", (c) => c.ip || ""],
-  ["MAC address", (c) => c.mac],
-  ["First seen", firstSeen],
-  ["Named by", (c) => NAMED_BY[c.name_source] || ""],
-  ["Calls itself", (c) => alsoNamed(c.announced_name, c)],
-  ["Name on the network", (c) => alsoNamed(c.hostname, c)],
-];
-
-function unreported(c) {
-  const missing = [
-    !has(c.tx_mbps) && !has(c.rx_mbps) && "speed",
-    c.link === "wifi" && !signal(c) && "signal",
-    !has(c.connected_s) && "connected since when",
-    !c.ip && "address",
-  ].filter(Boolean);
-  return missing.length ? `Not reported: ${missing.join(", ")}.` : "";
-}
-
-/** Why the window does not show the present, or "". */
-function outdated(c, here) {
-  if (live.stale) return "The router cannot be asked. This is the last known picture.";
-  if (here) return "";
-  const s = live.state.satellites.find((x) => x.mac === c.satellite);
-  const out = s && ["hung", "down"].includes(s.state);
-  const why = out ? `${s.name} is out, and this device with it.` : "This device is no longer connected.";
-  return `${why} Below is what was last known.`;
-}
-
-/**
- * The form for a device's name and type. What the owner leaves as Phoniquiti
- * found it stays automatic. `done` is called at the end, whatever happened.
- */
-function labelForm(c, done) {
-  const { name: found, kind: foundKind } = c.automatic;
-  const field = el("input");
-  field.type = "text";
-  field.maxLength = 64;
-  field.autocomplete = "off";
-  field.value = c.name_source === "mac" ? "" : c.name;
-  field.placeholder = found;
-  const automatic = kindLabel(foundKind);
-  const type = el(
-    "select",
-    "",
-    new Option(automatic ? `Automatic (${automatic})` : "Automatic (not known)", ""),
-    ...allKinds().map(([kind, word]) => new Option(word, kind)),
-  );
-  type.value = c.kind_source === "owner" ? c.kind : "";
-
-  // Other names it goes by, to take over with one press.
-  const others = [...new Set([c.announced_name, c.hostname, found])].filter((x) => x && x !== c.name && x !== c.mac);
-  const offers = others.map((x) => button(el("span", "", "Use “", name(x), "”"), () => {
-    field.value = x;
-    field.focus();
-  }, "quiet"));
-
-  const save = el("button", "primary", "Save");
-  const form = el(
-    "form",
-    "label-form",
-    el("label", "", "Name", field),
-    offers.length ? el("div", "offers", ...offers) : null,
-    el("label", "", "Type", type),
-    el("p", "soft", "An empty name brings back the automatic one."),
-    el("div", "buttons", button("Cancel", done, "quiet"), save),
-  );
-  form.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    if (save.disabled) return;
-    save.disabled = true;
-    const typed = field.value.trim();
-    try {
-      await post(`/api/devices/${c.mac}/label`, {
-        name: typed && typed !== found ? typed : null,
-        kind: type.value || null,
-      });
-    } catch (e) {
-      save.disabled = false;
-      toast(`That was not saved. ${e.message}`, "critical");
-      return;
-    }
-    known.add(c.mac);
-    await refresh();
-    done();
-  });
-  return { form, field };
-}
-
-/** Refills the open window, if there is one. */
-let showWindow = null;
-
-/** A window with everything known about one connected device. It stays current while it is open. */
-export function openDevice(mac) {
-  const find = () => live.state && live.state.clients.find((x) => x.mac === mac);
-  let c = find();
-  if (!c) {
-    toast("This device is no longer connected.");
-    return;
-  }
-  const title = name(c.name);
-  const note = el("p", "note");
-  note.setAttribute("role", "status");
-  const values = FACTS.map(() => el("bdi"));
-  const list = facts(FACTS.map(([label], i) => [label, values[i]]));
-  const missing = el("p", "soft");
-  const isPrivate = el("p", "soft", `This is a private address. ${PRIVATE}`);
-  const know = button("I know it", () => acknowledge([mac]));
-  const edit = button("Change name or type", () => {
-    const { form, field } = labelForm(c, () => {
-      form.replaceWith(view);
-      update();
-      edit.focus();
-    });
-    view.replaceWith(form);
-    field.focus();
-    field.select();
-  });
-  const buttons = el("div", "buttons", edit, know);
-  let control = null;
-  let controlFor = null;
-
-  const update = () => {
-    const here = find();
-    c = here || c;
-    put(title, c.name);
-    put(note, outdated(c, here));
-    note.hidden = !note.textContent;
-    list.classList.toggle("old", !note.hidden);
-    FACTS.forEach(([, value], i) => {
-      put(values[i], value(c));
-      const cell = values[i].parentElement;
-      cell.hidden = cell.previousElementSibling.hidden = !values[i].textContent;
-    });
-    put(missing, unreported(c));
-    isPrivate.hidden = !c.private_mac;
-    toggle(know, isNew(c), dialog.element.querySelector("button"));
-    // What can be done depends on where the device is, so ask again if it moves.
-    const place = here ? `${c.satellite} ${c.link}` : null;
-    if (place !== controlFor) {
-      const next = here ? controlButton("disconnect", c) : null;
-      if (control) control.remove();
-      if (next) buttons.append(next);
-      [control, controlFor] = [next, place];
-    }
-  };
-  const view = el("div", "device", note, list, missing, isPrivate, buttons);
-  const dialog = openDialog({
-    title,
-    body: el("div", "", view),
-    onClose: () => (showWindow = null),
-  });
-  showWindow = update;
-  update();
-}
+import { acknowledge, isNew, known, linkText, onKnown, openDevice, PRIVATE, SIGNAL_WORDS, stay } from "./device.js";
+import { kindLabel } from "./kinds.js";
 
 // ---------------------------------------------------------------------------
 // The table
@@ -279,7 +22,7 @@ const COLUMNS = [
   { key: "link", title: "Link", value: linkText },
   { key: "speed", title: "Mbps to / from it", value: (c) => c.tx_mbps ?? c.rx_mbps, down: true },
   { key: "signal", title: "Signal", value: signalRank, down: true },
-  { key: "time", title: "Connected for", value: (c) => c.connected_s },
+  { key: "time", title: "Connected for", value: (c) => (stay(c) ? stay(c).seconds : null) },
 ];
 
 /** What the owner chose. Kept for this visit only. */
@@ -349,12 +92,14 @@ function newRow(mac) {
     bars: signalBars(),
     signal: el("span"),
     time: el("span"),
+    seen: el("span", "about", "observed"),
   };
   r.isPrivate.title = PRIVATE;
+  r.seen.title = "The router does not say, so this is how long Phoniquiti has seen it";
   r.open = button(r.name, () => openDevice(mac), "open");
   const who = el("div", "who", el("div", "", r.open, r.isNew, r.isPrivate, r.about, r.explain), r.know);
   const speed = el("span", "", r.speed, el("span", "unit", " Mbps"));
-  const contents = [who, r.place, r.link, speed, el("span", "strength", r.bars, r.signal), r.time];
+  const contents = [who, r.place, r.link, speed, el("span", "strength", r.bars, r.signal), el("span", "", r.time, r.seen)];
   r.row = el("tr", "", ...contents.map((content, i) => el("td", COLUMNS[i].key, content)));
   // As a card, the row would lose its meaning for screen readers.
   r.row.setAttribute("role", "row");
@@ -383,7 +128,9 @@ function fillRow(r, c) {
   r.bars.dataset.level = s ? s.level : 0;
   r.bars.setAttribute("aria-label", s ? SIGNAL_WORDS[s.level] : "");
   put(r.signal, s ? s.text : "");
-  put(r.time, fmt.duration(c.connected_s));
+  const lasted = stay(c);
+  put(r.time, lasted ? `${lasted.atLeast ? "over " : ""}${fmt.duration(lasted.seconds)}` : "");
+  r.seen.hidden = !lasted || !lasted.observed;
   r.row.classList.remove("gone");
 }
 
@@ -504,5 +251,43 @@ export function mountClients({ heading, tools, body }) {
     nothing.parentElement.hidden = !table.hidden;
     clear.hidden = !clients.length;
   };
-  onState(changed);
+  onState(() => showTable());
+  onKnown(() => showTable());
+}
+
+/** Those that were here in the last 30 days and are not now. */
+export function mountAbsent({ section, heading, body }) {
+  const count = el("span", "count soft");
+  heading.append(" ", count);
+  const list = el("ul", "absent");
+  const note = el("p", "soft", "Loading…");
+  body.append(note, list);
+  let devices = null;
+  const draw = () => {
+    if (!devices || !live.state) return;
+    const present = new Set(live.state.clients.map((c) => c.mac));
+    const gone = devices.filter((d) => !present.has(d.mac));
+    put(count, gone.length ? fmt.number(gone.length) : "");
+    put(note, gone.length ? "" : "Everybody who was here in the last 30 days is connected.");
+    note.hidden = !note.textContent;
+    const wanted = gone.map((d) => `${d.mac} ${d.name} ${d.kind} ${d.last_seen}`).join("\n");
+    if (list.dataset.has === wanted) return;
+    list.dataset.has = wanted;
+    list.replaceChildren(...gone.map((d) => {
+      const link = el("a", "", name(d.name || d.mac));
+      link.href = `#/devices/${d.mac}`;
+      const about = [kindLabel(d.kind), `last here ${fmt.dateTime(d.last_seen)}`].filter(Boolean).join(" · ");
+      return el("li", "", link, el("span", "soft", about));
+    }));
+  };
+  whileOn("devices", 60000, async () => {
+    try {
+      devices = (await ask("/api/devices?days=30")).devices;
+      draw();
+    } catch (e) {
+      put(note, e.message);
+      note.hidden = false;
+    }
+  });
+  onState(draw);
 }

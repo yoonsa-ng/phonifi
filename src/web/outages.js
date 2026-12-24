@@ -1,6 +1,6 @@
 // The outage log and the list of events.
-import { ask, button, chip, el, every, fmt, has, live, name, onState, svg } from "./core.js";
-import { arrange } from "./clients.js";
+import { arrange, ask, button, chip, el, fmt, has, live, name, onState, put, svg, whileOn } from "./core.js";
+import { newStrip, stripLegend } from "./chart.js";
 
 const LISTS_EVERY_MS = 30000;
 /** Which days there is data for hardly changes, and is a large answer. */
@@ -11,11 +11,13 @@ const PAUSE_S = 120;
 
 const isDark = (s) => s.state === "hung" || s.state === "down";
 
-export function mountOutages(outages, events) {
-  const reload = [mountLog(outages), mountEvents(events)];
+/** `feeds`: the panels for what happened, each { panel, page, lines }. */
+export function mountOutages(outages, ...feeds) {
+  const reload = [mountLog(outages), ...feeds.map(mountEvents)];
   let before = null;
   onState((state) => {
-    const now = state.satellites.map((s) => s.mac + s.state).join();
+    const online = state.internet && state.internet.answers;
+    const now = [state.freshness.stale, online, ...state.satellites.map((s) => s.mac + s.state)].join();
     if (now !== before) reload.forEach((load) => load());
     before = now;
   });
@@ -25,7 +27,7 @@ export function mountOutages(outages, events) {
  * Calls `load` every 30 s, and when the returned function is called, but never
  * twice at a time. If it fails, `body` says why and keeps what it had.
  */
-function keepLoading(body, load) {
+function keepLoading(page, body, load) {
   const trouble = el("p", "trouble");
   trouble.hidden = true;
   body.prepend(trouble);
@@ -49,7 +51,7 @@ function keepLoading(body, load) {
     }
     busy = false;
   };
-  every(LISTS_EVERY_MS, run);
+  whileOn(page, LISTS_EVERY_MS, run);
   return run;
 }
 
@@ -64,10 +66,6 @@ function keeper() {
       return kept.get(key);
     },
   };
-}
-
-function put(node, text) {
-  if (node.textContent !== text) node.textContent = text;
 }
 
 // ---------------------------------------------------------------------------
@@ -115,7 +113,11 @@ function mountLog({ section, body }) {
   const now = el("div", "now");
   const total = el("p", "total", "Loading…");
   const strips = el("div", "strips");
-  const key = legend();
+  const key = stripLegend(
+    ["No outage", "fine"],
+    ["Dark for up to 1 min, 10 min, 1 h, or longer", "dark-1", "dark-2", "dark-3", "dark-4"],
+    ["No data", "none"],
+  );
   const log = el("ol", "log");
   const more = button("", () => {
     showAll = !showAll;
@@ -136,7 +138,7 @@ function mountLog({ section, body }) {
     coverageAt = Date.now();
   };
 
-  const load = keepLoading(body, async () => {
+  const load = keepLoading("overview", body, async () => {
     list = (await ask(`/api/outages?days=${DAYS}`)).outages;
     draw();
     await loadCoverage();
@@ -160,8 +162,11 @@ function mountLog({ section, body }) {
     if (firsts.length) {
       rows.start();
       arrange(strips, live.state.satellites.map((s) => {
-        const strip = rows.get(s.mac, newStrip);
-        strip.fill(s, days, recent.filter((o) => o.satellite === s.mac), coverage.get(s.mac));
+        const strip = rows.get(s.mac, () => newStrip(DAYS));
+        const mine = recent.filter((o) => o.satellite === s.mac);
+        const each = days.slice(0, DAYS).map((from, i) => describe(from, days[i + 1], mine, coverage.get(s.mac)));
+        const label = `${s.name}, the last ${DAYS} days. The arrow keys move between them.`;
+        strip.fill(s.name, label, fmt.day(days[0]), each);
         return strip.element;
       }));
     }
@@ -255,17 +260,6 @@ function newItem() {
 /** How tall a dark day's mark is, 1 to 4. */
 const height = (seconds) => 1 + [60, 600, 3600].filter((limit) => seconds > limit).length;
 
-function legend() {
-  const marks = (...classes) => el("span", "marks", ...classes.map((c) => el("i", c)));
-  const entry = (text, ...classes) => el("li", "", marks(...classes), text);
-  return el(
-    "ul", "legend soft",
-    entry("No outage", "fine"),
-    entry("Dark for up to 1 min, 10 min, 1 h, or longer", "dark-1", "dark-2", "dark-3", "dark-4"),
-    entry("No data", "none"),
-  );
-}
-
 /** One day of one satellite: how it looks, and what to say about it, line by line. */
 function describe(from, to, list, coverage) {
   const today = to > live.state.freshness.now;
@@ -289,73 +283,6 @@ function describe(from, to, list, coverage) {
   return { look: `dark-${height(dark)}`, lines: [title, `Dark for ${length(dark, here.every(watchedAll))}.`, ...each, ...gap] };
 }
 
-function newStrip() {
-  const who = el("bdi", "name");
-  const tip = el("div", "tip");
-  tip.hidden = true;
-  tip.setAttribute("aria-hidden", "true"); // the days carry the same words
-  const cells = Array.from({ length: DAYS }, () => button("", () => {}, "day"));
-  const row = el("div", "days", ...cells.map((c) => (c.append(el("i")), c)));
-  row.setAttribute("role", "group");
-  const element = el("div", "strip", who, row, el("div", "ends soft", el("span"), el("span", "", "Today")), tip);
-  let days = [];
-  let shown = null;
-
-  const show = (i) => {
-    shown = i;
-    tip.hidden = i === null;
-    if (i === null) return;
-    const [title, ...lines] = days[i].lines;
-    tip.replaceChildren(el("strong", "", title), ...lines.map((line) => el("div", "", line)));
-    const middle = cells[i].offsetLeft + cells[i].offsetWidth / 2;
-    const left = Math.min(middle - tip.offsetWidth / 2, element.clientWidth - tip.offsetWidth);
-    tip.style.left = `${Math.max(0, left)}px`;
-  };
-  // Days are narrow, so the nearest one counts, and a finger can slide along.
-  const point = (e) => {
-    const box = row.getBoundingClientRect();
-    const i = Math.floor(((e.clientX - box.left) / box.width) * DAYS);
-    show(Math.max(0, Math.min(DAYS - 1, i)));
-  };
-  row.addEventListener("pointermove", point);
-  row.addEventListener("pointerdown", point);
-  row.addEventListener("pointerleave", (e) => e.pointerType === "mouse" && show(null));
-  document.addEventListener("pointerdown", (e) => row.contains(e.target) || show(null));
-
-  // One stop for the Tab key; the arrows move between days.
-  const stop = (i) => cells.forEach((c, k) => (c.tabIndex = k === i ? 0 : -1));
-  stop(DAYS - 1);
-  row.addEventListener("focusin", (e) => {
-    const i = cells.indexOf(e.target);
-    stop(i);
-    if (e.target.matches(":focus-visible")) show(i);
-  });
-  row.addEventListener("focusout", () => show(null));
-  row.addEventListener("keydown", (e) => {
-    const i = cells.indexOf(e.target);
-    const to = { ArrowLeft: i - 1, ArrowRight: i + 1, Home: 0, End: DAYS - 1 }[e.key];
-    if (e.key === "Escape") show(null);
-    if (to === undefined) return;
-    e.preventDefault();
-    if (cells[to]) cells[to].focus();
-  });
-
-  return {
-    element,
-    fill(satellite, bounds, list, coverage) {
-      put(who, satellite.name);
-      row.setAttribute("aria-label", `${satellite.name}, the last ${DAYS} days. The arrow keys move between them.`);
-      put(element.querySelector(".ends span"), fmt.day(bounds[0]));
-      days = cells.map((_, i) => describe(bounds[i], bounds[i + 1], list, coverage));
-      days.forEach((day, i) => {
-        cells[i].firstChild.className = day.look;
-        cells[i].setAttribute("aria-label", day.lines.join(" "));
-      });
-      if (shown !== null) show(shown);
-    },
-  };
-}
-
 // ---------------------------------------------------------------------------
 // What happened
 // ---------------------------------------------------------------------------
@@ -368,17 +295,25 @@ const ICONS = {
   satellite_state: "M8 1.8 14.2 8 8 14.2 1.8 8z",
   router_unreachable: "M8 2l6.5 11.5h-13zM8 6.5v3.2M8 11.6v.1",
   router_back: "M8 2a6 6 0 1 0 .01 0M5.3 8.2l2 2 3.4-4",
+  router_restarted: "M12.6 5.2A5.6 5.6 0 1 0 13.6 8M13 2v3.4H9.6",
+  internet_out: "M8 2a6 6 0 1 0 .01 0M5.7 5.7l4.6 4.6M10.3 5.7l-4.6 4.6",
+  internet_back: "M8 2a6 6 0 1 0 .01 0M5.3 8.2l2 2 3.4-4",
+  action: "M5 7V3.2a1.2 1.2 0 0 1 2.4 0V7M7.4 7V5.8a1.2 1.2 0 0 1 2.4 0V7.4M9.8 7.4a1.2 1.2 0 0 1 2.4 0v2.8a4 4 0 0 1-4 4 4.4 4.4 0 0 1-3.8-2.3L3 9.4a1.1 1.1 0 0 1 2-1z",
 };
 const icon = (kind) =>
   svg("svg", { class: `icon ${kind}`, viewBox: "0 0 16 16", width: 16, height: 16, "aria-hidden": "true" },
     svg("path", { d: ICONS[kind] || "M8 7.9v.2" }));
 
+/** Events asked for, at most. */
+const MOST = 2000;
+
 /** Everyday life: may be folded together. */
 const ROUTINE = ["joined", "left", "moved"];
-const ofUnits = (e) => ["satellite_state", "router_unreachable", "router_back"].includes(e.kind);
+const DEVICES = [...ROUTINE, "new_device"];
+const ofUnits = (e) => !DEVICES.includes(e.kind);
 const FILTERS = {
   all: { label: "Everything", keep: () => true, none: "Nothing has happened yet." },
-  units: { label: "Satellites and router", keep: ofUnits, none: "Nothing from the satellites or the router." },
+  units: { label: "Outages and reboots", keep: ofUnits, none: "No outage and no reboot." },
   devices: { label: "Devices", keep: (e) => !ofUnits(e), none: "Nothing from the devices." },
 };
 
@@ -410,14 +345,22 @@ function group(events, fold) {
   }));
 }
 
-const parts = (time, kind, ...text) => [el("span", "when numbers", time), icon(kind), el("span", "", ...text)];
+export const eventParts = (time, kind, ...text) => [el("span", "when numbers", time), icon(kind), el("span", "", ...text)];
+/** What it says. If it is about a device, it leads there. */
+function about(e) {
+  if (!e.mac || !DEVICES.includes(e.kind)) return name(e.text);
+  const link = el("a", "", name(e.text));
+  link.href = `#/devices/${e.mac}`;
+  return link;
+}
 const keyOf = (e) => `${e.at} ${e.kind} ${e.mac} ${e.text}`;
 
-function mountEvents({ tools, body }) {
+function mountEvents({ panel: { section, tools, body }, page, lines: few }) {
+  section.classList.add("feed");
   let all = null; // events, newest first
   let filter = "all";
-  let limit = 100;
-  let lines = 15;
+  let limit = Math.max(100, few * 5);
+  let lines = few;
 
   const pick = el("select", "", ...Object.entries(FILTERS).map(([value, f]) => new Option(f.label, value)));
   pick.setAttribute("aria-label", "Show");
@@ -430,34 +373,34 @@ function mountEvents({ tools, body }) {
   }, "quiet");
   body.append(list, note, more);
 
-  const load = keepLoading(body, async () => {
+  const load = keepLoading(page, body, async () => {
     all = (await ask(`/api/events?limit=${limit}`)).events;
     draw();
   });
   /** Most visits need only the newest. The rest comes when somebody asks. */
   const getMore = () => {
-    const first = limit < 500;
-    limit = 500;
+    const first = limit < MOST;
+    limit = MOST;
     draw();
     if (first) load();
   };
   pick.addEventListener("change", () => {
     filter = pick.value;
-    lines = 15;
+    lines = few;
     getMore();
   });
 
   const kept = keeper();
   const single = (e) => {
     const looks = ROUTINE.includes(e.kind) ? "line routine" : "line";
-    return kept.get(keyOf(e), () => el("li", looks, ...parts(fmt.time(e.at), e.kind, name(e.text))));
+    return kept.get(keyOf(e), () => el("li", looks, ...eventParts(fmt.time(e.at), e.kind, about(e))));
   };
 
   const folded = (run) => {
     const oldest = run[run.length - 1];
     // New ones are added at the top, so the oldest names the fold.
     const item = kept.get(`fold ${keyOf(oldest)}`, () =>
-      el("li", "", el("details", "", el("summary", "line routine", ...parts("", "moved")), el("ul", ""))));
+      el("li", "", el("details", "", el("summary", "line routine", ...eventParts("", "moved")), el("ul", ""))));
     const [when, , text] = item.querySelector("summary").children;
     put(when, fmt.time(run[0].at));
     const counts = ROUTINE.map((kind) => [run.filter((e) => e.kind === kind).length, kind]).filter(([n]) => n);
@@ -483,8 +426,8 @@ function mountEvents({ tools, body }) {
     }
     arrange(list, sections);
     const cut = all.length >= limit;
-    more.hidden = !hidden && !(cut && limit < 500);
-    put(note, !sections.length && !(cut && limit < 500) ? FILTERS[filter].none
+    more.hidden = !hidden && !(cut && limit < MOST);
+    put(note, !sections.length && !(cut && limit < MOST) ? FILTERS[filter].none
       : !hidden && cut ? `These are the newest ${fmt.number(limit)}. Older ones are not listed.` : "");
     note.hidden = !note.textContent;
   };

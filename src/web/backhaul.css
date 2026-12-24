@@ -33,80 +33,10 @@
 #backhaul .status:not(:empty) { margin-top: .6rem; }
 
 /* What the charts and the table show */
-#backhaul .choices {
-  display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem 1rem;
-  margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line);
-}
-#backhaul .ranges { display: flex; gap: .4rem; }
-#backhaul button[aria-pressed="true"] { background: var(--raised); border-color: var(--accent); font-weight: 600; }
-#backhaul .history { margin-top: 1rem; }
-#backhaul .waiting .charts, #backhaul .waiting .as-table { opacity: .6; }
+#backhaul .choices { margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--line); }
+#backhaul .history { display: block; margin-top: 1rem; }
 #backhaul .problem:not(:empty) { margin-bottom: .75rem; }
-
-/* Charts */
-#backhaul .charts { position: relative; }
-#backhaul .charts.empty { display: none; }
-#backhaul .chart + .chart { margin-top: 1.25rem; }
-#backhaul .chart-top { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .25rem 1.5rem; }
-#backhaul h3 .soft { font-size: .8125rem; font-weight: 400; }
-#backhaul .legend { display: flex; flex-wrap: wrap; gap: .15rem 1.1rem; color: var(--soft); font-size: .8125rem; }
-#backhaul .legend .item { display: inline-flex; align-items: center; gap: .4rem; }
-/* The page still scrolls under a finger; sideways it moves the crosshair. */
-#backhaul .plot { touch-action: pan-y; border-radius: 4px; cursor: crosshair; }
-#backhaul .plot svg { display: block; }
 #backhaul .hint { margin-top: .25rem; font-size: .8125rem; }
-
-#backhaul text { fill: var(--soft); font-size: 12px; font-variant-numeric: tabular-nums; }
-#backhaul text.named {
-  fill: var(--text); stroke: var(--card); stroke-width: 4px; stroke-linejoin: round; paint-order: stroke;
-}
-#backhaul line { stroke-width: 1; }
-#backhaul line.grid { stroke: var(--line); }
-#backhaul line.axis { stroke: var(--line-strong); }
-#backhaul line.cross { stroke: var(--soft); }
-#backhaul line.limit { stroke: var(--soft); stroke-width: 1.5; stroke-dasharray: 6 4; }
-#backhaul line.reach { stroke: var(--series-2); stroke-width: 2; opacity: .55; }
-#backhaul path.line { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
-#backhaul path.line.one { stroke: var(--series-1); }
-#backhaul path.line.three { stroke: var(--series-3); }
-#backhaul path.band { opacity: .16; }
-#backhaul path.band.one { fill: var(--series-1); }
-#backhaul path.band.three { fill: var(--series-3); }
-#backhaul circle { stroke: var(--card); stroke-width: 2; }
-#backhaul circle.one { fill: var(--series-1); }
-#backhaul circle.two { fill: var(--series-2); }
-#backhaul circle.three { fill: var(--series-3); }
-#backhaul rect.dark { fill: var(--critical); }
-#backhaul rect.unknown { fill: var(--soft); }
-#backhaul rect.shade { opacity: .2; }
-
-#backhaul .tip {
-  position: absolute; z-index: 2; width: max-content; max-width: min(19rem, 100%); padding: .5rem .7rem;
-  pointer-events: none;
-  background: var(--raised); border: 1px solid var(--line-strong); border-radius: 7px; font-size: .8125rem;
-}
-#backhaul .tip .row { display: flex; align-items: center; gap: .5rem; color: var(--soft); }
-#backhaul .tip strong { color: var(--text); font-weight: 600; }
-
-/* The marks beside words, in the shape they have in the charts. */
-#backhaul .key { flex: none; width: 14px; height: 10px; border-radius: 2px; }
-#backhaul .key.line, #backhaul .key.limit { height: 0; border-top: 2px solid; }
-#backhaul .key.line.one { border-color: var(--series-1); }
-#backhaul .key.line.three { border-color: var(--series-3); }
-#backhaul .key.limit { border-top-style: dashed; border-color: var(--soft); }
-#backhaul .key.dot { width: 10px; margin-inline: 2px; border-radius: 50%; background: var(--series-2); }
-#backhaul .key.band { background: var(--series-1); opacity: .3; }
-#backhaul .key.dark { background: var(--critical); opacity: .6; }
-#backhaul .key.unknown { background: var(--soft); opacity: .6; }
-#backhaul .key.degraded { background: var(--warning); }
-
-/* Table */
-#backhaul .scroll { position: relative; max-height: 26rem; margin-top: .5rem; overflow: auto; overflow-anchor: none; }
-#backhaul thead th { position: sticky; top: 0; background: var(--card); }
-#backhaul th, #backhaul td { vertical-align: top; }
-#backhaul tbody th { color: var(--text); font-size: inherit; font-weight: 400; white-space: nowrap; }
-#backhaul small { display: block; font-size: .8125rem; }
-#backhaul small:empty { display: none; }
 
 @media (max-width: 60rem) {
   #backhaul .first { grid-template-columns: minmax(0, 1fr); }
@@ -116,6 +46,4 @@
   #backhaul .picker { min-height: 2.75rem; }
   #backhaul .now .number { font-size: 2.6rem; }
   #backhaul .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #backhaul th, #backhaul td, #backhaul tbody th { padding: .4rem .25rem; font-size: .8125rem; }
-  #backhaul small { font-size: .75rem; }
 }

@@ -54,10 +54,6 @@
 #top-facts dd { font-weight: 600; line-height: 1.35; }
 .stale #top-facts, .stale #top .score > * { opacity: .55; filter: grayscale(1); }
 
-@media (min-width: 80rem) {
-  #top { grid-template: "brand status facts score tools" / auto minmax(0, 1fr) auto auto auto; }
-  #top-facts { flex-wrap: nowrap; gap: 1.5rem; }
-}
 @media (max-width: 40rem) {
   #top { gap: .4rem .5rem; grid-template: "brand tools tools" "status status score" "facts facts facts" / minmax(0, 1fr) auto auto; }
   #top .look { width: 2.75rem; min-height: 2.75rem; }

@@ -463,8 +463,14 @@ async fn the_page_and_its_files() {
         ("/app.css".into(), CSS),
         ("/core.js".into(), JS),
         ("/kinds.js".into(), JS),
+        ("/pages.css".into(), CSS),
+        ("/device.js".into(), JS),
+        ("/internet.js".into(), JS),
+        ("/router.js".into(), JS),
+        ("/timeline.js".into(), JS),
+        ("/wifi.js".into(), JS),
     ];
-    for panel in ["header", "topology", "backhaul", "clients", "outages", "controls", "extras"] {
+    for panel in ["chart", "header", "topology", "backhaul", "clients", "outages", "controls", "extras"] {
         files.extend([(format!("/{panel}.js"), JS), (format!("/{panel}.css"), CSS)]);
     }
     for (path, kind) in &files {

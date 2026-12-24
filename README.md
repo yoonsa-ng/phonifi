@@ -13,6 +13,8 @@ nicely, over SSH, and draws the picture.
 
 ![The dashboard with a fictional network](docs/images/dashboard.png)
 
+![A day of the internet, with an outage in the night](docs/images/internet.png)
+
 > **Status:** early. It runs at one home, on firmware V4.3.3.200. Everything
 > that reads has been used there. The buttons are tested against a pretend
 > router only: none has been pressed on a real one yet, and the page says so
@@ -32,6 +34,16 @@ the memo.
 - **Backhaul panel** — negotiated rate, RSSI and SNR for every satellite
   link, with 24-hour history, so a degrading link is a chart, not a
   surprise
+- **Internet health** — a check every few seconds, a strip of the day in green
+  and red, and a verdict: the router, the cable to the modem, or your provider
+- **Timeline** — the internet, the router, the satellites and every device over
+  one line of time, so you see what went out together
+- **A page for every device** — where it was and when, its signal and traffic
+  over time, and what happened with it
+- **Wi-Fi crowding** — how busy each channel is, and how much of that is the
+  neighbours
+- **Ports** — every jack with its speed, its traffic and who is plugged in; a
+  tired cable that links at 100 Mbit/s stands out
 - **Outage log** — every satellite drop timestamped; when the other room
   goes dark, there's a record of exactly when and for how long
 - **Client table** — per-client link rate, signal and radio, with
@@ -52,8 +64,10 @@ A single small service runs on a Raspberry Pi (or any Linux box on the
 LAN), polls the router over SSH every few seconds, keeps history in a
 local SQLite database, and serves the dashboard on your LAN and, if you
 use it, your tailnet. Nothing is exposed to the public internet, nothing
-phones home, and every personal detail — addresses, device names, your
-topology — lives in your config files, never in the code.
+phones home. The one thing it does out there is knock on 1.1.1.1 and
+8.8.8.8 to see whether the internet answers, and you can turn that off.
+Every personal detail — addresses, device names, your topology — lives
+in your config files, never in the code.
 
 New here? Run it with `--demo` and click around a fictional network
 first. That's also the network in all the screenshots.
@@ -90,6 +104,13 @@ restarts, is in [orbi-sxr80-ssh](https://github.com/yoonsa-ng/orbi-sxr80-ssh).
 - **A satellite tells less about its devices.** The router gives a signal in
   dBm for its own Wi-Fi devices; for those on a satellite there is only a
   score from 0 to 100, and link rates up to 15 minutes old.
+- **A device's traffic is known only on the router's own Wi-Fi.** Nobody counts
+  it for those on a satellite or a cable.
+- **For a cable, "connected since" is what Phoniquiti saw.** The router does
+  not report it. A device that was there before Phoniquiti started says "at
+  least since".
+- **A port's speed is the cable's into the router.** Behind a switch, all
+  devices share it, and their own cables may be slower or faster.
 - **Disconnect works for devices on the router's own Wi-Fi**, and most come
   back by themselves within seconds.
 - **A satellite that hangs completely may ignore the reboot button.** The

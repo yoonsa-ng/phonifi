@@ -97,6 +97,14 @@ fn web_page() -> Router<AppState> {
         "/app.js", JS, "app.js";
         "/core.js", JS, "core.js";
         "/kinds.js", JS, "kinds.js";
+        "/chart.css", CSS, "chart.css";
+        "/chart.js", JS, "chart.js";
+        "/device.js", JS, "device.js";
+        "/pages.css", CSS, "pages.css";
+        "/internet.js", JS, "internet.js";
+        "/router.js", JS, "router.js";
+        "/timeline.js", JS, "timeline.js";
+        "/wifi.js", JS, "wifi.js";
         "/header.css", CSS, "header.css";
         "/header.js", JS, "header.js";
         "/topology.css", CSS, "topology.css";

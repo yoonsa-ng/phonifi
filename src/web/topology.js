@@ -4,9 +4,9 @@
 // a screen reader gets units with their devices. The lines are one SVG behind
 // that list, drawn from where the boxes ended up.
 import {
-  CHECKS, STATES, button, chip, el, facts, fmt, has, live, name, onState, openDialog, placeOf, signal, svg,
+  CHECKS, FAULTS, STATES, button, chip, el, facts, fmt, has, live, name, onState, openDialog, placeOf, signal, svg,
 } from "./core.js";
-import { openDevice } from "./clients.js";
+import { openDevice } from "./device.js";
 import { controlButton } from "./controls.js";
 import { kindDrawing, kindLabel } from "./kinds.js";
 
@@ -84,6 +84,14 @@ const INTERNET = {
   false: { state: "down", label: "Not working", text: "The router says it is offline" },
   null: { state: "unknown", label: "Not reported", text: "not reported" },
 };
+
+/** Phoniquiti's own check says it, or the router if there is none. */
+function internetOf(state, answers) {
+  const { internet: checked, router } = state;
+  if (!checked) return INTERNET[answers ? router.internet : null];
+  const text = checked.answers ? "Phoniquiti's check is answered" : FAULTS[checked.fault].text;
+  return { ...INTERNET[checked.answers], text };
+}
 
 /** One missed answer is no news. The satellites' states wait for `stale` too. */
 const routerAnswers = (state, stale) => state.router.reachable || !stale;
@@ -315,7 +323,7 @@ export function mountTopology({ body }) {
 
     const router = units.get("");
     const answers = routerAnswers(state, stale);
-    const internet = INTERNET[answers ? state.router.internet : null];
+    const internet = internetOf(state, answers);
     updateUnit(router, {
       title: "Router", state: answers ? "up" : "unknown", clients: on.get(""),
       linkState: internet.state, first: internet.label,
@@ -468,7 +476,7 @@ export function mountTopology({ body }) {
     const count = fmt.number(state.clients.filter((c) => (c.satellite || "") === open.mac).length);
     const pairs = open.mac
       ? satelliteFacts(open.satellite, state, stale)
-      : routerFacts(state.router, routerAnswers(state, stale));
+      : routerFacts(state.router, routerAnswers(state, stale), internetOf(state, routerAnswers(state, stale)));
     open.table = refreshFacts(open.table, facts([...pairs, ["Devices", count]]));
   }
 
@@ -525,14 +533,15 @@ function satelliteFacts(s, state, stale) {
   ];
 }
 
-function routerFacts(r, answers) {
+function routerFacts(r, answers, internet) {
   const percent = (v) => `${Math.round(v)} %`;
   return [
     ["State", el("span", "", stateChip(answers ? "up" : "unknown"), answers ? " Working" : " Does not answer")],
-    ["Internet", INTERNET[answers ? r.internet : null].text],
+    ["Internet", internet.text],
     ["Running for", orMissing(r.uptime_s, fmt.duration)],
     ["Processor", orMissing(r.cpu_pct, percent)],
     ["Memory", orMissing(r.mem_pct, percent)],
+    ["Temperature", has(r.temperature_c) ? `${Math.round(r.temperature_c)} °C` : ""],
   ];
 }
 

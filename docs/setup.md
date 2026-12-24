@@ -53,6 +53,10 @@ orbi-sxr80-ssh describes, and write it as described there:
 Without that, Phoniquiti says after a restart that the router cannot be
 reached, until you repeat this step.
 
+Coming from an older version, put the new script on the router too. An old one
+keeps working, but it does not report the ports, the temperature, the internet
+speed or how busy the channels are.
+
 ## 4. Install
 
 It needs [Rust](https://rustup.rs) and a C compiler
@@ -100,6 +104,10 @@ sudo systemctl edit phoniquiti
 [Service]
 IPAddressAllow=100.64.0.0/10
 ```
+
+**Other addresses for the internet check.** Phoniquiti knocks on 1.1.1.1 and
+8.8.8.8. If you name others under `[internet]`, allow them in the service the
+same way.
 
 **The buttons.** Turn on the ones you want under `[controls]`.
 

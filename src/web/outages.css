@@ -1,8 +1,8 @@
 /* The outages panel. */
-#outages .body, #events .body { display: grid; gap: .9rem; justify-items: start; }
-#outages .body > *, #events .body > :not(button) { width: 100%; min-width: 0; }
+#outages .body, .feed .body { display: grid; gap: .9rem; justify-items: start; }
+#outages .body > *, .feed .body > :not(button) { width: 100%; min-width: 0; }
 #outages .body > button { width: auto; }
-#outages .trouble, #events .trouble {
+#outages .trouble, .feed .trouble {
   padding: .5rem .75rem; border-left: 4px solid var(--critical); background: var(--raised);
 }
 #outages .now:empty { display: none; }
@@ -12,39 +12,7 @@
 }
 #outages .total { font-weight: 600; }
 
-/* Days are marks on a common ground line, so the shape tells them apart as well as the colour. */
 #outages .strips { display: grid; gap: .9rem; }
-#outages .strip { position: relative; }
-#outages .days {
-  display: grid; grid-template-columns: repeat(30, minmax(0, 1fr)); gap: 2px; margin-top: .3rem;
-  touch-action: pan-y;
-}
-#outages .day {
-  display: flex; align-items: flex-end; min-height: 0; height: 2.75rem; padding: 0; border: 0;
-  border-radius: 3px; background: none; cursor: default;
-}
-#outages .day:hover, #outages .day:focus-visible { background: var(--raised); }
-#outages .day i, #outages .marks i { display: block; width: 100%; border-radius: 2px; }
-#outages .fine { height: 18%; background: var(--good); }
-#outages .none { height: 18%; border: 1px dashed var(--line-strong); }
-#outages .dark-1 { height: 40%; background: var(--critical); }
-#outages .dark-2 { height: 60%; background: var(--critical); }
-#outages .dark-3 { height: 80%; background: var(--critical); }
-#outages .dark-4 { height: 100%; background: var(--critical); }
-#outages .ends { display: flex; justify-content: space-between; margin-top: .2rem; font-size: .8125rem; }
-#outages .tip {
-  position: absolute; z-index: 2; top: calc(100% - 1rem); width: max-content; max-width: min(18rem, 100%);
-  padding: .5rem .7rem; border: 1px solid var(--line-strong); border-radius: 7px; background: var(--raised);
-  font-size: .8125rem; pointer-events: none;
-}
-#outages .legend {
-  display: flex; flex-wrap: wrap; gap: .3rem 1rem; margin: 0; padding: 0; list-style: none;
-  font-size: .8125rem;
-}
-#outages .legend li { display: flex; align-items: center; gap: .4rem; }
-#outages .marks { display: flex; flex: none; align-items: flex-end; gap: 2px; height: 1.1rem; }
-#outages .marks i { width: .5rem; }
-#outages .marks .fine, #outages .marks .none { width: .8rem; height: .35rem; margin-bottom: .3rem; }
 
 #outages .log { margin: 0; padding: 0; list-style: none; }
 #outages .log:empty { display: none; }
@@ -57,34 +25,37 @@
 #outages .log .more { grid-column: 2 / -1; font-size: .8125rem; }
 
 /* The list of events. */
-#events .events { display: grid; gap: .9rem; }
-#events .events:empty { display: none; }
-#events h3 { margin-bottom: .2rem; color: var(--soft); font-size: .8125rem; }
-#events ul { margin: 0; padding: 0; list-style: none; }
-#events .line {
+.feed .events { display: grid; gap: .9rem; }
+.feed .events:empty { display: none; }
+.feed h3 { margin-bottom: .2rem; color: var(--soft); font-size: .8125rem; }
+.feed ul { margin: 0; padding: 0; list-style: none; }
+.feed .line {
   display: grid; grid-template-columns: 4.6rem 1rem minmax(0, 1fr); align-items: start; gap: .6rem;
   padding: .3rem 0;
 }
-#events .line .when { color: var(--soft); }
-#events .routine { color: var(--soft); }
-#events .icon {
+.feed .line .when { color: var(--soft); }
+.feed .routine { color: var(--soft); }
+.feed .icon {
   margin-top: .2rem; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round;
   stroke-linejoin: round;
 }
-#events .new_device { color: var(--accent); }
-#events .router_unreachable { color: var(--critical-text); }
-#events .router_back { color: var(--good-text); }
-#events summary { border-radius: 4px; cursor: pointer; }
-#events summary:hover { color: var(--text); }
-#events summary > :last-child::after { content: " ▸"; }
-#events details[open] summary > :last-child::after { content: " ▾"; }
-#events details ul { margin-left: .4rem; padding-left: .6rem; border-left: 2px solid var(--line); }
+.feed .new_device { color: var(--accent); }
+.feed .router_unreachable, .feed .internet_out { color: var(--critical-text); }
+.feed .router_back, .feed .internet_back { color: var(--good-text); }
+.feed .action, .feed .router_restarted { color: var(--warning-text); }
+.feed .line a { color: inherit; text-decoration: none; }
+.feed .line a:hover { text-decoration: underline; }
+.feed summary { border-radius: 4px; cursor: pointer; }
+.feed summary:hover { color: var(--text); }
+.feed summary > :last-child::after { content: " ▸"; }
+.feed details[open] summary > :last-child::after { content: " ▾"; }
+.feed details ul { margin-left: .4rem; padding-left: .6rem; border-left: 2px solid var(--line); }
 
 @media (max-width: 40rem) {
   #outages .log li { grid-template-columns: minmax(0, 1fr) auto; }
   #outages .log .when { grid-column: 1 / -1; font-size: .8125rem; }
   #outages .log .more { grid-column: 1 / -1; }
-  #events .tools select { min-height: 2.75rem; font-size: 1rem; }
-  #events summary { min-height: 2.75rem; align-items: center; }
-  #events summary .icon { margin-top: 0; }
+  .feed .tools select { min-height: 2.75rem; font-size: 1rem; }
+  .feed summary { min-height: 2.75rem; align-items: center; }
+  .feed summary .icon { margin-top: 0; }
 }

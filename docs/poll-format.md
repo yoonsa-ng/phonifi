@@ -21,7 +21,7 @@ BusyBox 1.24 `ash` and BusyBox tools.
 
 ## What must never be printed
 
-- Wi-Fi names, passwords or keys. `iwconfig` prints a key: take the frequency
+- Wi-Fi names, the neighbours' too, passwords or keys. `iwconfig` prints a key: take the frequency
   from it and nothing else.
 - The public IP address, serial numbers, or the router's settings.
 
@@ -36,6 +36,10 @@ not UTF-8 can appear.
 |---|---|---|
 | `@@phoniquiti 1` | empty; the format's version | |
 | `@@sys` | four lines: `/proc/uptime`, `/proc/loadavg`, the `cpu` line of `/proc/stat`, the `Mem:` line of `free` | |
+| `@@ports` | per jack: number, `wan` or `lan`, Mbit/s (`0`: nothing plugged in), bytes received, bytes sent | `/sys/class/net/eth*` |
+| `@@jacks` | `MAC number`: which wired device is behind which jack | `brctl showmacs br-lan` |
+| `@@heat` | the hottest place on the chip, in °C | `/sys/class/thermal` |
+| `@@air wifiN` | how busy the channel is, in % of the time: with this network, with others; then the number of other networks heard | `apstats -r`, `wlanconfig athN list ap` |
 | `@@internet` | `1` or `0`: is there a default route | `ip route` |
 | `@@topology` | `ROLE:AP:wifiN:athN:...`, ROLE is `NORMAL` or `BACKHAUL`; only the first four fields are printed | `/tmp/wifi_topology` |
 | `@@radio athN` | the frequency, such as `5.785`; empty if unknown | `iwconfig athN` |
@@ -72,6 +76,10 @@ device, `Rx Data Bytes` is device to router. Rates are in `Average Tx Rate
 link the transmit rate still reads 48000 about one time in three, because the
 router reports the last control frame. The highest reading of the last 60
 seconds is right.
+
+**`@@ports`** counts bytes since the start of the router. Speeds come from two
+polls and the uptime in `@@sys`, which has fractions of a second. On this router
+the jack marked 1, the internet's, is `eth5`, and `eth1` to `eth4` are 2 to 5.
 
 **`@@satellite`** fields: MAC, IP, model, signal in dBm, firmware, a number,
 the MAC of the unit it hangs off (or `None`), band, status. Status `0` is

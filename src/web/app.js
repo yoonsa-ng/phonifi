@@ -1,10 +1,15 @@
 // Puts the page together. Each panel lives in its own file and only knows
 // core.js, so a broken one leaves the rest standing.
-import { panel, start } from "./core.js";
+import { panel, start, startPages } from "./core.js";
 import { mountHeader } from "./header.js";
 import { mountTopology } from "./topology.js";
 import { mountBackhaul } from "./backhaul.js";
-import { mountClients } from "./clients.js";
+import { mountAbsent, mountClients } from "./clients.js";
+import { mountDevice } from "./device.js";
+import { mountInternet } from "./internet.js";
+import { mountWifi } from "./wifi.js";
+import { mountRouter } from "./router.js";
+import { mountTimeline } from "./timeline.js";
 import { mountOutages } from "./outages.js";
 import { mountActions } from "./controls.js";
 import { mountExtras } from "./extras.js";
@@ -20,8 +25,35 @@ function mount(what, ...args) {
 mount(mountHeader, document.getElementById("top"));
 mount(mountTopology, panel("topology", "Network", { wide: true }));
 mount(mountBackhaul, panel("backhaul", "Satellite link", { wide: true }));
-mount(mountOutages, panel("outages", "Outages"), panel("events", "What happened"));
-mount(mountClients, panel("clients", "Devices", { wide: true }));
+const outages = panel("outages", "Outages");
+const events = panel("events", "What happened");
 mount(mountExtras, panel("extras", "Beside the network", { wide: true }));
 mount(mountActions, panel("actions", "Actions", { wide: true }));
+
+mount(mountClients, panel("clients", "Devices", { wide: true, page: "devices" }));
+mount(mountAbsent, panel("absent", "Not connected now", { wide: true, page: "devices" }));
+mount(mountDevice,
+  panel("device", "Device", { page: "device" }),
+  panel("device-past", "Its history", { wide: true, page: "device" }),
+  panel("device-events", "What happened with it", { page: "device" }));
+// Beside the facts, but its history needs to be there first.
+document.getElementById("device").after(document.getElementById("device-events"));
+
+mount(mountInternet,
+  panel("internet-now", "Internet", { wide: true, page: "internet" }),
+  panel("internet-time", "Response time", { wide: true, page: "internet" }),
+  panel("internet-speed", "Speed", { wide: true, page: "internet" }),
+  panel("internet-log", "Outages of the internet", { wide: true, page: "internet" }));
+mount(mountWifi,
+  panel("wifi-now", "How busy the air is", { wide: true, page: "wifi" }),
+  panel("wifi-past", "How busy it was", { wide: true, page: "wifi" }));
+mount(mountRouter,
+  panel("router-ports", "Ports", { wide: true, page: "router" }),
+  panel("router-now", "Router", { wide: true, page: "router" }),
+  panel("router-heat", "Temperature", { wide: true, page: "router" }));
+mount(mountTimeline, panel("timeline", "Timeline", { wide: true, page: "timeline" }));
+mount(mountOutages, outages,
+  { panel: events, page: "overview", lines: 15 },
+  { panel: panel("timeline-events", "What happened", { wide: true, page: "timeline" }), page: "timeline", lines: 40 });
+startPages(document.getElementById("pages"));
 start();
