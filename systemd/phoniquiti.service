@@ -48,7 +48,8 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 SystemCallFilter=~@privileged @resources
 MemoryMax=200M
-CPUQuota=60%
+# More than one core: the speed test should measure the link, not this limit.
+CPUQuota=150%
 
 [Install]
 WantedBy=multi-user.target
