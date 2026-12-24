@@ -1,0 +1,124 @@
+//! The router itself: load, internet, radios.
+
+use super::sections::Sections;
+use super::{Problems, MAX_LIST};
+use crate::model::{Radio, RadioRole, SystemInfo};
+use std::collections::HashMap;
+
+pub fn system(sections: &Sections, problems: &mut Problems) -> SystemInfo {
+    let mut info = SystemInfo::default();
+    let Some(section) = sections.first("sys") else {
+        problems.add("The router's uptime, load and memory are missing.");
+        return info;
+    };
+    // Told apart by their looks: a missing file would shift the rest up.
+    for line in section.lines() {
+        let cols: Vec<&str> = line.split_whitespace().collect();
+        match cols[..] {
+            ["cpu", ..] => {
+                if let Some((busy, total)) = cpu_ticks(&cols[1..]) {
+                    info.cpu_busy_ticks = Some(busy);
+                    info.cpu_total_ticks = Some(total);
+                }
+            }
+            ["Mem:", total, used, ..] => {
+                info.mem_total_kb = total.parse().ok();
+                info.mem_used_kb = used.parse().ok();
+            }
+            [uptime, _] if info.uptime_s.is_none() => {
+                info.uptime_s = uptime.split('.').next().and_then(|s| s.parse().ok());
+            }
+            [load1, _, _, tasks, _] if tasks.contains('/') => {
+                info.load1 = load1.parse().ok().filter(|l: &f32| l.is_finite() && *l >= 0.0);
+            }
+            _ => {}
+        }
+    }
+    let SystemInfo { uptime_s, load1, cpu_busy_ticks, cpu_total_ticks: _, mem_total_kb, mem_used_kb } = &info;
+    if uptime_s.is_none()
+        || load1.is_none()
+        || cpu_busy_ticks.is_none()
+        || mem_total_kb.is_none()
+        || mem_used_kb.is_none()
+    {
+        problems.add("Some of the router's uptime, load and memory could not be read.");
+    }
+    info
+}
+
+/// Busy and total ticks. The columns are user, nice, system, idle, iowait,
+/// irq, softirq, steal; the guest columns after them are already in user.
+fn cpu_ticks(cols: &[&str]) -> Option<(u64, u64)> {
+    let ticks: Vec<u64> = cols.iter().take(8).map(|c| c.parse().ok()).collect::<Option<_>>()?;
+    let total = ticks.iter().try_fold(0u64, |sum, t| sum.checked_add(*t))?;
+    let idle = ticks.get(3)? + ticks.get(4).unwrap_or(&0);
+    Some((total - idle, total))
+}
+
+pub fn internet(sections: &Sections, problems: &mut Problems) -> Option<bool> {
+    match sections.first("internet")?.body.trim() {
+        "1" => Some(true),
+        "0" => Some(false),
+        "" => None,
+        _ => {
+            problems.add("The router's internet status could not be read.");
+            None
+        }
+    }
+}
+
+/// `ath0`. A dot marks a VLAN interface, which is not a radio.
+pub fn radio_name(raw: &str) -> Option<&str> {
+    let name = raw.split_whitespace().next()?;
+    (name.len() < 16 && name.bytes().all(|b| b.is_ascii_alphanumeric())).then_some(name)
+}
+
+/// Every radio that any section names, in the order of the `@@radio` ones.
+pub fn radios(sections: &Sections, problems: &mut Problems) -> Vec<Radio> {
+    let mut roles: Vec<(&str, RadioRole)> = Vec::new();
+    for line in sections.first("topology").into_iter().flat_map(|s| s.lines()) {
+        let mut fields = line.trim().split(':');
+        let role = match fields.next() {
+            Some("NORMAL") => RadioRole::Clients,
+            Some("BACKHAUL") => RadioRole::Backhaul,
+            _ => RadioRole::Unknown,
+        };
+        match fields.nth(2) {
+            Some(name) => roles.extend(radio_name(name).map(|name| (name, role))),
+            None => problems.add("Some of the router's radio roles could not be read."),
+        }
+    }
+
+    let mut frequencies = HashMap::new();
+    for section in sections.all("radio") {
+        let Some(name) = radio_name(section.arg) else { continue };
+        let body = section.body.trim();
+        let mhz = frequency_mhz(body);
+        if mhz.is_none() && !body.is_empty() {
+            problems.add("The frequency of a radio could not be read.");
+        }
+        frequencies.entry(name).or_insert(mhz);
+    }
+
+    let named = ["radio", "sta"].into_iter().flat_map(|kind| sections.all(kind)).filter_map(|s| radio_name(s.arg));
+    let mut radios: Vec<Radio> = Vec::new();
+    for name in named.chain(roles.iter().map(|r| r.0)) {
+        if radios.len() < MAX_LIST && !radios.iter().any(|r| r.name == name) {
+            radios.push(Radio {
+                name: name.to_string(),
+                role: roles.iter().find(|r| r.0 == name).map_or(RadioRole::Unknown, |r| r.1),
+                frequency_mhz: frequencies.get(name).copied().flatten(),
+            });
+        }
+    }
+    if roles.is_empty() && !radios.is_empty() {
+        problems.add("The roles of the router's radios are missing, so satellites cannot be told from devices.");
+    }
+    radios
+}
+
+/// `5.24` is 5240 MHz.
+fn frequency_mhz(raw: &str) -> Option<u32> {
+    let ghz: f64 = raw.split_whitespace().next()?.parse().ok()?;
+    (2.0..8.0).contains(&ghz).then_some((ghz * 1000.0).round() as u32)
+}
