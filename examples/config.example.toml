@@ -51,5 +51,13 @@ disconnect = false
 reboot_satellite = false
 reboot_router = false
 
+# Shown beside the network, and only read. Leave out what you don't have.
+[extras]
+# Temperature, memory and disk of the computer Phoniquiti runs on.
+host = false
+# A 3D printer with Klipper. Moonraker's own answer is understood, and so is a
+# plain {"state", "progress", "eta_seconds", "filename"}.
+# printer_status_url = "http://192.168.1.60/printer/objects/query?print_stats&display_status"
+
 [satellite_names]
 "00:00:5e:00:53:10" = "Upstairs"

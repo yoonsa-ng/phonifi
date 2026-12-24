@@ -23,6 +23,8 @@ pub struct Config {
     pub speedtest: Option<SpeedtestConfig>,
     #[serde(default)]
     pub controls: ControlsConfig,
+    #[serde(default)]
+    pub extras: ExtrasConfig,
     /// Names for satellites, by MAC address.
     #[serde(default)]
     pub satellite_names: HashMap<Mac, String>,
@@ -160,6 +162,9 @@ impl Config {
                 bail!("speedtest.seconds must be 1 to 30, and speedtest.every_minutes 0 or 10 to 1440");
             }
         }
+        if let Some(url) = &c.extras.printer_status_url {
+            crate::extras::split_url(url).context("extras.printer_status_url")?;
+        }
         if c.history.keep_days == 0 {
             bail!("history.keep_days must be at least 1");
         }
@@ -195,10 +200,21 @@ impl Config {
                 skip_while_in_use: vec![],
             }),
             controls: ControlsConfig { disconnect: true, reboot_satellite: true, reboot_router: true },
+            extras: ExtrasConfig::default(),
             satellite_names: HashMap::new(),
             aliases_file: None,
         }
     }
+}
+
+/// What the page shows beside the network. Nothing, unless it is named here.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct ExtrasConfig {
+    /// The temperature, memory and disk of the computer Phoniquiti runs on.
+    pub host: bool,
+    /// Where a 3D printer's status can be read, as `http://host:port/path`.
+    pub printer_status_url: Option<String>,
 }
 
 /// Friendly names by MAC address.
@@ -225,7 +241,7 @@ mod tests {
     fn bad_settings_are_refused() {
         let ok = "[router]\nhost='192.168.1.1'\nkey_file='k'\nknown_hosts_file='h'\n";
         assert!(Config::parse(ok).is_ok());
-        for extra in ["poll_interval_s=1\n", "passwrod='x'\n"] {
+        for extra in ["poll_interval_s=1\n", "passwrod='x'\n", "[extras]\nprinter_status_url='https://printer/'\n"] {
             assert!(Config::parse(&format!("{ok}{extra}")).is_err(), "{extra}");
         }
         assert!(Config::parse(&ok.replace("192.168.1.1", "-oProxyCommand=x")).is_err());

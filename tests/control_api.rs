@@ -10,6 +10,7 @@ use phoniquiti::api::{router, AppState};
 use phoniquiti::config::{Config, ControlsConfig, ServerConfig};
 use phoniquiti::control::{Commander, Controls, NotDone, Order, Sending};
 use phoniquiti::demo::{DemoSource, Scene};
+use phoniquiti::extras::Extras;
 use phoniquiti::history::History;
 use phoniquiti::model::*;
 use phoniquiti::poll::Engine;
@@ -150,7 +151,15 @@ fn app(config: ControlsConfig, store: &Arc<Store>, fake: &Arc<Fake>, live: watch
     let speed = SpeedTests::start(None, store.clone(), live.clone(), false);
     let controls = Controls::start(config, fake.clone(), store.clone(), live.clone());
     let server = Arc::new(ServerConfig::default());
-    router(AppState { live, store: store.clone(), server, speed, controls }).unwrap()
+    router(AppState {
+        live,
+        store: store.clone(),
+        server,
+        speed,
+        controls,
+        extras: Extras::new(Default::default(), Path::new(""), true),
+    })
+    .unwrap()
 }
 
 fn memory() -> Store {

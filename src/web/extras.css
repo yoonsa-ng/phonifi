@@ -1,0 +1,10 @@
+#extras .body { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr)); gap: 1.25rem 2.5rem; }
+#extras h3 { display: flex; align-items: center; gap: .6rem; margin: 0 0 .6rem; }
+#extras p { margin: 0; }
+#extras progress {
+  display: block; width: 100%; height: .5rem; margin-bottom: .75rem; appearance: none; border: 0; border-radius: 4px;
+  overflow: hidden; background: var(--line);
+}
+#extras progress::-webkit-progress-bar { background: var(--line); }
+#extras progress::-webkit-progress-value { background: var(--accent); }
+#extras progress::-moz-progress-bar { background: var(--accent); }

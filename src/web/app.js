@@ -7,6 +7,7 @@ import { mountBackhaul } from "./backhaul.js";
 import { mountClients } from "./clients.js";
 import { mountOutages } from "./outages.js";
 import { mountActions } from "./controls.js";
+import { mountExtras } from "./extras.js";
 
 function mount(what, ...args) {
   try {
@@ -21,5 +22,6 @@ mount(mountTopology, panel("topology", "Network", { wide: true }));
 mount(mountBackhaul, panel("backhaul", "Satellite link", { wide: true }));
 mount(mountOutages, panel("outages", "Outages"), panel("events", "What happened"));
 mount(mountClients, panel("clients", "Devices", { wide: true }));
+mount(mountExtras, panel("extras", "Beside the network", { wide: true }));
 mount(mountActions, panel("actions", "Actions", { wide: true }));
 start();

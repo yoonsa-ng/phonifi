@@ -11,6 +11,7 @@ pub mod api;
 pub mod config;
 pub mod control;
 pub mod demo;
+pub mod extras;
 pub mod health;
 pub mod history;
 pub mod model;

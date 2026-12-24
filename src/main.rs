@@ -1,6 +1,7 @@
 use anyhow::Context;
 use clap::Parser;
 use phoniquiti::control::{Commander, Controls};
+use phoniquiti::extras::Extras;
 use phoniquiti::speedtest::{self, SpeedTests};
 use phoniquiti::{api, config, demo, history::History, netguard, poll, router, store::Store, version::VERSION};
 use std::future::Future;
@@ -68,8 +69,9 @@ async fn main() -> anyhow::Result<()> {
         (Box::pin(poll::run(link, engine, interval, tx)), commander)
     };
     let controls = Controls::start(cfg.controls, commander, store.clone(), rx.clone());
+    let extras = Extras::new(cfg.extras.clone(), &cfg.history.database, args.demo);
     let server = Arc::new(cfg.server.clone());
-    let app = api::router(api::AppState { live: rx, store: store.clone(), server, speed, controls })?;
+    let app = api::router(api::AppState { live: rx, store: store.clone(), server, speed, controls, extras })?;
 
     let addr = SocketAddr::new(bind, cfg.server.port);
     let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| format!("cannot listen on {addr}"))?;

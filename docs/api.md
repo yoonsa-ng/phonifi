@@ -98,6 +98,18 @@ given for the satellites is the latest possible one, 10 minutes. `tested` is
 false until the buttons have been tried on a real router; the page says so
 before it asks.
 
+### `GET /api/extras`
+```json
+{"host": {"temperature_c": 51.6, "memory_pct": 38, "disk_free_bytes": 48300000000,
+          "disk_total_bytes": 62100000000},
+ "printer": {"answers": true, "state": "printing", "progress_pct": 42, "remaining_s": 5340,
+             "file": "cable-clip-x12"}}
+```
+
+Each is null unless `[extras]` in the settings names it. `answers` is false
+for a printer that is off; the rest is then null. Read when asked, at most
+every 15 seconds.
+
 ## Changing
 
 A write must be sent as `Content-Type: application/json`, and an `Origin`

@@ -7,6 +7,7 @@ use http_body_util::BodyExt;
 use phoniquiti::api::{router, AppState};
 use phoniquiti::config::ServerConfig;
 use phoniquiti::control::{Controls, Nobody};
+use phoniquiti::extras::Extras;
 use phoniquiti::history::History;
 use phoniquiti::model::*;
 use phoniquiti::score::{judge, Reason, Score};
@@ -316,7 +317,15 @@ async fn the_answer_is_as_documented() {
     let (live, rx) = watch::channel(fresh(5));
     let speed = SpeedTests::start(None, store.clone(), rx.clone(), false);
     let controls = Controls::start(Default::default(), Arc::new(Nobody), store.clone(), rx.clone());
-    let app = router(AppState { live: rx, store, server: Arc::new(ServerConfig::default()), speed, controls }).unwrap();
+    let app = router(AppState {
+        live: rx,
+        store,
+        server: Arc::new(ServerConfig::default()),
+        speed,
+        controls,
+        extras: Extras::new(Default::default(), Path::new(""), true),
+    })
+    .unwrap();
     let ask = || async {
         let from: SocketAddr = "127.0.0.1:50000".parse().unwrap();
         let mut req = Request::builder().uri("/api/score").header("host", "localhost").body(Body::empty()).unwrap();

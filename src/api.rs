@@ -3,6 +3,7 @@
 
 use crate::config::ServerConfig;
 use crate::control::{self, Controls};
+use crate::extras::{self, Extras};
 use crate::model::*;
 use crate::netguard::{is_proxy_header, Guard};
 use crate::score;
@@ -44,6 +45,7 @@ pub struct AppState {
     pub server: Arc<ServerConfig>,
     pub speed: Arc<SpeedTests>,
     pub controls: Arc<Controls>,
+    pub extras: Arc<Extras>,
 }
 
 /// Needs `into_make_service_with_connect_info::<SocketAddr>()`: a request
@@ -61,6 +63,7 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         .merge(speedtest::routes())
         .merge(control::routes())
         .merge(score::routes())
+        .merge(extras::routes())
         .fallback(|| async { Refusal::new(StatusCode::NOT_FOUND, "There is nothing at this address.") })
         .method_not_allowed_fallback(|| async { wrong_method() })
         .layer(from_fn_with_state(guard, gate))
@@ -94,6 +97,8 @@ fn web_page() -> Router<AppState> {
         "/outages.js", JS, "outages.js";
         "/controls.css", CSS, "controls.css";
         "/controls.js", JS, "controls.js";
+        "/extras.css", CSS, "extras.css";
+        "/extras.js", JS, "extras.js";
     }
 }
 

@@ -8,6 +8,7 @@ use http_body_util::BodyExt;
 use phoniquiti::api::{router, AppState};
 use phoniquiti::config::ServerConfig;
 use phoniquiti::control::{Controls, Nobody};
+use phoniquiti::extras::Extras;
 use phoniquiti::history::History;
 use phoniquiti::model::*;
 use phoniquiti::speedtest::SpeedTests;
@@ -93,7 +94,14 @@ struct Net {
 fn app_state(live: watch::Receiver<Arc<Snapshot>>, store: Arc<Store>, server: ServerConfig) -> AppState {
     let speed = SpeedTests::start(None, store.clone(), live.clone(), false);
     let controls = Controls::start(Default::default(), Arc::new(Nobody), store.clone(), live.clone());
-    AppState { live, store, server: Arc::new(server), speed, controls }
+    AppState {
+        live,
+        store,
+        server: Arc::new(server),
+        speed,
+        controls,
+        extras: Extras::new(Default::default(), Path::new(""), true),
+    }
 }
 
 fn net_with(server: ServerConfig) -> Net {
