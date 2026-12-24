@@ -1,24 +1,119 @@
-//! The poller: raw polls in, snapshots and history out. LANE B.
+//! The poller: raw polls in, snapshots and history out.
+
+mod clients;
+mod minutes;
+mod names;
+mod rates;
+mod roster;
+mod words;
+
+pub use rates::{ceiling_mbps, RateWindow};
 
 use crate::config::{Aliases, Config};
+use crate::health::{self, Checks, OutageBook, Tracker, Turn, SLACK_S};
 use crate::history::History;
 use crate::model::*;
 use crate::parse::parse_poll;
 use crate::source::{RawPoll, Source, SourceError};
+use clients::{role_of, unit_of, Scene, Unit};
+use minutes::{Minutes, Sample};
+use names::Names;
+use roster::Roster;
+use std::cmp::Reverse;
+use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::watch;
+
+/// The store is asked about known devices this often.
+const NOTE_EVERY_S: i64 = 60;
+/// After a satellite or the router returns, its devices get this long to
+/// reconnect before they count as gone.
+const SETTLE_S: i64 = 600;
+/// A satellite the router no longer lists is forgotten after this.
+const FORGET_S: i64 = 600;
 
 /// Turns polls into snapshots. Holds no clock and does no I/O besides
 /// `History`, so tests can feed it any sequence of polls.
 pub struct Engine {
     demo: bool,
     stale_after_s: i64,
-    _history: Arc<dyn History>,
+    aliases: Aliases,
+    satellite_names: HashMap<Mac, String>,
+    history: Arc<dyn History>,
+
+    /// The snapshot of the last good poll.
+    shown: Option<Snapshot>,
+    last_good: Option<Ts>,
+    /// Failed polls since then, and the first one's time.
+    failures: u32,
+    failing_since: Ts,
+    /// Busy and total CPU ticks, and the uptime, of the last poll.
+    ticks: Option<(u64, u64)>,
+    uptime_s: Option<u64>,
+    router_restarted: Option<Ts>,
+
+    satellites: Vec<Satellite>,
+    rates: RateWindow,
+    roster: Roster,
+    devices: HashMap<Mac, DeviceMemory>,
+    devices_noted: Option<Ts>,
+}
+
+struct Satellite {
+    report: SatelliteReport,
+    name: Option<String>,
+    tracker: Tracker,
+    book: OutageBook,
+    minutes: Minutes,
+    backhaul: Option<BackhaulView>,
+    /// Phoniquiti has just started, or has not reached the router for a while,
+    /// and the router's log has not been read since.
+    unwatched: bool,
+    /// Its devices cannot be connected, whatever the router's list says.
+    cut_off: bool,
+    returned: Option<Ts>,
+    unlisted_since: Option<Ts>,
+}
+
+impl Satellite {
+    fn new(report: SatelliteReport, history: &dyn History) -> Self {
+        Self {
+            name: None,
+            tracker: Tracker::default(),
+            book: OutageBook::load(report.mac, history),
+            minutes: Minutes::new(report.mac),
+            backhaul: None,
+            unwatched: true,
+            cut_off: false,
+            returned: None,
+            unlisted_since: None,
+            report,
+        }
+    }
 }
 
 impl Engine {
-    pub fn new(config: &Config, _aliases: Aliases, history: Arc<dyn History>, demo: bool) -> Self {
-        Self { demo, stale_after_s: config.stale_after_s(), _history: history }
+    pub fn new(config: &Config, aliases: Aliases, history: Arc<dyn History>, demo: bool) -> Self {
+        Self {
+            demo,
+            stale_after_s: config.stale_after_s(),
+            aliases,
+            satellite_names: config.satellite_names.clone(),
+            history,
+            shown: None,
+            last_good: None,
+            failures: 0,
+            failing_since: 0,
+            ticks: None,
+            uptime_s: None,
+            router_restarted: None,
+            satellites: vec![],
+            rates: RateWindow::default(),
+            roster: Roster::default(),
+            devices: HashMap::new(),
+            devices_noted: None,
+        }
     }
 
     /// The snapshot before the first poll.
@@ -43,22 +138,422 @@ impl Engine {
 
     pub fn ingest(&mut self, now: Ts, result: Result<RawPoll, SourceError>) -> Snapshot {
         match result {
-            Ok(raw) => self.apply(now, &parse_poll(&raw.text), raw.canary_ok),
+            Ok(raw) => {
+                let mut poll = parse_poll(&raw.text);
+                let problems = std::mem::take(&mut poll.problems);
+                if poll == RouterPoll::default() {
+                    return self.fail(now, &SourceError::BadAnswer("nothing in it could be read".into()));
+                }
+                poll.problems = problems;
+                self.apply(now, &poll, raw.canary_ok)
+            }
             Err(e) => self.fail(now, &e),
         }
     }
 
     /// A poll that worked.
-    pub fn apply(&mut self, now: Ts, _poll: &RouterPoll, _canary_ok: Option<bool>) -> Snapshot {
-        self.empty(now)
+    pub fn apply(&mut self, now: Ts, poll: &RouterPoll, canary_ok: Option<bool>) -> Snapshot {
+        self.router_answered(now);
+        let router = self.router(now, poll);
+        self.rates.add(now, &poll.stations, poll.complete);
+        self.check_satellites(now, poll, canary_ok);
+        let clients = self.clients(now, poll);
+        let snapshot = Snapshot {
+            freshness: Freshness {
+                last_good_poll: Some(now),
+                age_s: Some(0),
+                stale: false,
+                problems: poll.problems.clone(),
+                ..self.empty(now).freshness
+            },
+            router,
+            satellites: self.satellites.iter().enumerate().map(|(i, s)| self.satellite_view(i, s, &clients)).collect(),
+            clients,
+            ..self.empty(now)
+        };
+        self.shown = Some(snapshot.clone());
+        snapshot
     }
 
     /// A poll that did not: keep the last known data, mark it, and record no
     /// outage.
-    pub fn fail(&mut self, now: Ts, _why: &SourceError) -> Snapshot {
-        self.empty(now)
+    pub fn fail(&mut self, now: Ts, why: &SourceError) -> Snapshot {
+        self.failures = self.failures.saturating_add(1);
+        match self.failures {
+            1 => self.failing_since = now,
+            2 => self.record(self.failing_since, EventKind::RouterUnreachable, None, unreachable(why)),
+            _ => {}
+        }
+        // A clock that jumped either way also makes the data old.
+        let stale = self.last_good.is_none_or(|t| (now - t).abs() >= self.stale_after_s);
+        for s in &mut self.satellites {
+            s.tracker.interrupted();
+            if stale {
+                s.tracker.lose_sight(now);
+                s.book.pause();
+                s.unwatched = true;
+            }
+            s.minutes.add(now, s.tracker.state, None, self.history.as_ref());
+        }
+
+        let mut snapshot = self.shown.clone().unwrap_or_else(|| self.empty(now));
+        snapshot.router.reachable = false;
+        for (view, s) in snapshot.satellites.iter_mut().zip(&self.satellites) {
+            (view.state, view.since) = (s.tracker.state, s.tracker.since);
+            view.failing.clone_from(&s.tracker.failing);
+        }
+        let f = &mut snapshot.freshness;
+        f.now = now;
+        f.age_s = self.last_good.map(|t| (now - t).max(0));
+        f.stale = stale;
+        f.error = Some(why.to_string());
+        snapshot
+    }
+
+    fn record(&self, at: Ts, kind: EventKind, mac: Option<Mac>, text: String) {
+        if let Err(e) = self.history.record_event(&Event { at, kind, mac, text }) {
+            tracing::warn!("could not save an event: {e:#}");
+        }
+    }
+
+    fn router_answered(&mut self, now: Ts) {
+        if self.failures >= 2 {
+            let text = format!("The router answers again after {}", words::duration(now - self.failing_since));
+            self.record(now, EventKind::RouterBack, None, text);
+        }
+        self.failures = 0;
+        self.last_good = Some(now);
+    }
+
+    fn router(&mut self, now: Ts, poll: &RouterPoll) -> RouterView {
+        let s = &poll.system;
+        let ticks = s.cpu_busy_ticks.zip(s.cpu_total_ticks);
+        // Counters start again after a restart.
+        let cpu_pct = self.ticks.zip(ticks).and_then(|(old, new)| {
+            let (busy, total) = (new.0.checked_sub(old.0)?, new.1.checked_sub(old.1)?);
+            (total > 0).then(|| (busy as f32 / total as f32 * 100.0).min(100.0))
+        });
+        self.ticks = ticks.or(self.ticks);
+        if s.uptime_s.zip(self.uptime_s).is_some_and(|(new, old)| new < old) {
+            self.router_restarted = Some(now);
+        }
+        self.uptime_s = s.uptime_s.or(self.uptime_s);
+        RouterView {
+            reachable: true,
+            internet: poll.internet,
+            uptime_s: s.uptime_s,
+            load1: s.load1,
+            cpu_pct,
+            mem_pct: s
+                .mem_used_kb
+                .zip(s.mem_total_kb.filter(|t| *t > 0))
+                .map(|(used, total)| used as f32 / total as f32 * 100.0),
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Satellites
+    // -----------------------------------------------------------------------
+
+    fn check_satellites(&mut self, now: Ts, poll: &RouterPoll, canary_ok: Option<bool>) {
+        let history = self.history.clone();
+        let history = history.as_ref();
+        for report in &poll.satellites {
+            match self.satellites.iter_mut().find(|s| s.report.mac == report.mac) {
+                Some(s) => {
+                    s.report = report.clone();
+                    s.unlisted_since = None;
+                }
+                None => self.satellites.push(Satellite::new(report.clone(), history)),
+            }
+        }
+        for s in &mut self.satellites {
+            if poll.complete && !poll.satellites.iter().any(|r| r.mac == s.report.mac) {
+                s.unlisted_since.get_or_insert(now);
+            }
+        }
+        self.satellites.retain_mut(|s| {
+            let Some(since) = s.unlisted_since.filter(|t| (now - t).abs() >= FORGET_S) else { return true };
+            s.book.abandon(now, since, history);
+            false
+        });
+
+        let names = Names::new(&self.aliases, &self.satellite_names, poll);
+        for s in &mut self.satellites {
+            s.name = names.satellite(&s.report).or(s.name.take());
+        }
+        let links = backhaul_links(poll, &self.satellites, &self.rates);
+        let list_is_known = poll.complete && poll.radios.iter().any(|r| r.role == RadioRole::Backhaul);
+        let log = trustworthy(now, poll);
+
+        for (i, link) in links.into_iter().enumerate() {
+            let s = &mut self.satellites[i];
+            let report = poll.satellites.iter().find(|r| r.mac == s.report.mac);
+            let checks = Checks {
+                backhaul: match (&link, report) {
+                    (Some(_), _) => Some(true),
+                    (None, None) => None,
+                    (None, Some(_)) if list_is_known => Some(false),
+                    (None, Some(r)) => r.status.map(|status| status != 0),
+                },
+                ping: report.and_then(|r| r.ping_ok),
+                // It is behind the first satellite.
+                canary: canary_ok.filter(|_| i == 0),
+            };
+            let drops = health::drops(s.report.mac, &log);
+            if s.unwatched && (poll.complete || !drops.is_empty()) {
+                s.book.catch_up(now, &drops, history);
+                s.unwatched = false;
+            }
+            let change = s.tracker.read(now, &checks);
+            let state = s.tracker.state;
+            let turn = s.book.follow(now, state, change.map(|c| c.at), &drops, history);
+            s.book.consult(now, &drops, history);
+            if change.is_some_and(|c| c.from == SatState::Unknown) {
+                if let Some(start) = s.book.dark_since(state) {
+                    s.tracker.backdate(start);
+                }
+            }
+            s.cut_off = state.is_dark() || checks.verdict() == Some(SatState::Down);
+            if matches!(turn, Turn::Light(_)) || change.is_some_and(|c| c.from.is_dark() && !c.to.is_dark()) {
+                s.returned = Some(now);
+            }
+
+            let rates = link.map(|l| self.rates.best(l)).unwrap_or_default();
+            s.backhaul = match link {
+                Some(l) => Some(backhaul_view(l, rates)),
+                // Cut off before the list came, so nothing new is known.
+                None if checks.backhaul != Some(false) && !poll.complete => s.backhaul.take(),
+                None => None,
+            };
+            let sample = Sample {
+                tx_kbps: rates.0,
+                rx_kbps: rates.1,
+                rssi_dbm: link.and_then(|l| l.rssi_dbm),
+                snr_db: link.and_then(|l| l.snr_db),
+            };
+            s.minutes.add(now, state, Some(sample), history);
+
+            if let Some(c) = change {
+                self.tell_change(i, c, turn);
+            }
+        }
+    }
+
+    fn tell_change(&self, i: usize, c: health::Change, turn: Turn) {
+        let s = &self.satellites[i];
+        // The first state after the start is only news if it ends or begins an
+        // outage, and one that outlasted the router's absence is no news.
+        if c.from == c.to || (c.from == SatState::Unknown && turn == Turn::Nothing) {
+            return;
+        }
+        let lasted = c.from_since.map(|since| words::lasted(c.at - since, c.from_seen));
+        let mut text = format!("{} {}", self.satellite_name(i), words::entered(c.to));
+        if c.to == SatState::Up {
+            let lasted = match turn {
+                Turn::Light(dark) => dark.map(words::duration),
+                _ => lasted.filter(|_| !c.from.is_dark()),
+            };
+            if let Some(lasted) = lasted {
+                text += &format!(" after {lasted}");
+            }
+        } else {
+            if c.to.is_dark() && !c.from.is_dark() {
+                text += &roster::went_with_it(self.roster.count_on(s.report.mac));
+            }
+            text += &words::before(c.from, lasted);
+        }
+        self.record(c.at, EventKind::SatelliteState, Some(s.report.mac), text);
+    }
+
+    fn satellite_name(&self, i: usize) -> String {
+        match (&self.satellites[i].name, i) {
+            (Some(name), _) => name.clone(),
+            (None, 0) => "Satellite".into(),
+            (None, i) => format!("Satellite {}", i + 1),
+        }
+    }
+
+    fn satellite_view(&self, i: usize, s: &Satellite, clients: &[ClientView]) -> SatelliteView {
+        SatelliteView {
+            mac: s.report.mac,
+            name: self.satellite_name(i),
+            ip: s.report.ip.clone(),
+            model: s.report.model.clone(),
+            firmware: s.report.firmware.clone(),
+            state: s.tracker.state,
+            since: s.tracker.since,
+            failing: s.tracker.failing.clone(),
+            ping_ms: s.report.ping_ms,
+            backhaul: s.backhaul.clone(),
+            client_count: clients.iter().filter(|c| c.satellite == Some(s.report.mac)).count(),
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // Clients
+    // -----------------------------------------------------------------------
+
+    fn clients(&mut self, now: Ts, poll: &RouterPoll) -> Vec<ClientView> {
+        let units: Vec<Unit> = self.satellites.iter().map(|s| Unit { mac: s.report.mac, cut_off: s.cut_off }).collect();
+        let mut clients = Scene {
+            poll,
+            units: &units,
+            rates: &self.rates,
+            names: &Names::new(&self.aliases, &self.satellite_names, poll),
+            was_on_satellite: &|mac| self.roster.was_on_satellite(mac),
+        }
+        .clients();
+
+        // What the last poll knew and this one does not say.
+        let before = self.shown.as_ref().map_or(&[][..], |s| &s.clients);
+        for c in &mut clients {
+            let Some(old) = before.iter().find(|old| old.mac == c.mac) else { continue };
+            if c.name_source == NameSource::Mac {
+                (c.name, c.name_source) = (old.name.clone(), old.name_source);
+            }
+            for (new, old) in [(&mut c.ip, &old.ip), (&mut c.model, &old.model), (&mut c.kind, &old.kind)] {
+                *new = new.take().or_else(|| old.clone());
+            }
+        }
+        let cut_off = |place: Option<Mac>| units.iter().any(|u| Some(u.mac) == place && u.cut_off);
+        // After a restart the router takes minutes to list its wired devices.
+        let unsaid = |c: &ClientView| {
+            !poll.complete || (poll.devices.is_empty() && c.link == Link::Wired && c.satellite.is_none())
+        };
+        let missing: Vec<ClientView> = before
+            .iter()
+            .filter(|old| unsaid(old) && !cut_off(old.satellite) && !clients.iter().any(|c| c.mac == old.mac))
+            .cloned()
+            .collect();
+        clients.extend(missing);
+        clients.sort_by_cached_key(|c| (c.name.to_lowercase(), c.mac));
+
+        self.note_devices(now, &mut clients);
+        self.tell_comings_and_goings(now, poll.complete, &clients);
+        clients
+    }
+
+    fn note_devices(&mut self, now: Ts, clients: &mut [ClientView]) {
+        let due = self.devices_noted.is_none_or(|t| (now - t).abs() >= NOTE_EVERY_S);
+        if due || clients.iter().any(|c| !self.devices.contains_key(&c.mac)) {
+            let present: Vec<Mac> = clients.iter().map(|c| c.mac).collect();
+            match self.history.note_devices(now, &present) {
+                Ok(known) => self.devices.extend(known),
+                Err(e) => tracing::warn!("could not save who is present: {e:#}"),
+            }
+            self.devices_noted = Some(now);
+        }
+        for c in clients {
+            let known = self.devices.get(&c.mac);
+            c.is_new = known.is_some_and(|d| d.is_new);
+            c.first_seen = known.map(|d| d.first_seen);
+        }
+    }
+
+    fn tell_comings_and_goings(&mut self, now: Ts, complete: bool, clients: &[ClientView]) {
+        let recent = |t: Option<Ts>| t.is_some_and(|t| (0..SETTLE_S).contains(&(now - t)));
+        let restarted = recent(self.router_restarted);
+        let mut roster = std::mem::take(&mut self.roster);
+        let find = |mac: Mac| self.satellites.iter().position(|s| s.report.mac == mac);
+        let excused = |place: Option<Mac>| {
+            let satellite = place.and_then(find).map(|i| &self.satellites[i]);
+            restarted
+                || satellite.is_some_and(|s| s.cut_off || s.tracker.state == SatState::Unknown || recent(s.returned))
+        };
+        let name_of = |place: Option<Mac>| match place {
+            None => "the router".to_string(),
+            Some(mac) => find(mac).map_or("another satellite".into(), |i| self.satellite_name(i)),
+        };
+        for e in roster.update(now, clients, complete, excused, name_of) {
+            self.record(e.at, e.kind, e.mac, e.text);
+        }
+        self.roster = roster;
+    }
+}
+
+/// Each satellite's own entry in the router's station lists, if it has one.
+fn backhaul_links<'a>(poll: &'a RouterPoll, satellites: &[Satellite], rates: &RateWindow) -> Vec<Option<&'a Station>> {
+    let macs: Vec<Mac> = satellites.iter().map(|s| s.report.mac).collect();
+    let mut links: Vec<Option<&Station>> = vec![None; macs.len()];
+    for station in &poll.stations {
+        if role_of(poll, &station.radio) == RadioRole::Clients {
+            continue;
+        }
+        let Some(i) = unit_of(station.mac, macs.iter().copied()).and_then(|m| macs.iter().position(|x| *x == m)) else {
+            continue;
+        };
+        // It can be on two radios at once: the one in use says more.
+        let rank = |s: &Station| (s.idle_s.unwrap_or(0) > 60, Reverse(rates.best(s).0), s.idle_s);
+        if links[i].is_none_or(|best| rank(station) < rank(best)) {
+            links[i] = Some(station);
+        }
+    }
+    links
+}
+
+fn backhaul_view(s: &Station, (tx, rx): (Option<u32>, Option<u32>)) -> BackhaulView {
+    BackhaulView {
+        tx_mbps: tx.map(|k| k / 1000),
+        rx_mbps: rx.map(|k| k / 1000),
+        ceiling_mbps: ceiling_mbps(s.streams_tx.or(s.streams_rx), s.width_mhz, s.mode.as_deref()),
+        rssi_dbm: s.rssi_dbm,
+        snr_db: s.snr_db,
+        channel: s.channel,
+        width_mhz: s.width_mhz,
+        streams_tx: s.streams_tx,
+        streams_rx: s.streams_rx,
+        connected_s: s.connected_s,
+    }
+}
+
+/// The router's log lives in memory, so nothing in it is older than the last
+/// boot. Lines that are were written before the clock was set.
+fn trustworthy(now: Ts, poll: &RouterPoll) -> Vec<LinkEvent> {
+    let booted =
+        poll.system.uptime_s.and_then(|s| now.checked_sub(i64::try_from(s).ok()?)).unwrap_or(Ts::MIN + SLACK_S);
+    poll.link_events.iter().filter(|e| (booted - SLACK_S..=now + SLACK_S).contains(&e.at)).copied().collect()
+}
+
+fn unreachable(why: &SourceError) -> String {
+    match why {
+        SourceError::Unreachable | SourceError::Timeout => "The router did not answer".into(),
+        other => other.to_string().split(". ").next().unwrap_or_default().trim_end_matches('.').to_string(),
     }
 }
 
 /// Poll for ever, publishing each snapshot.
-pub async fn run<S: Source>(_source: S, _engine: Engine, _interval_s: u64, _out: watch::Sender<Arc<Snapshot>>) {}
+pub async fn run<S: Source>(mut source: S, mut engine: Engine, interval_s: u64, out: watch::Sender<Arc<Snapshot>>) {
+    let mut tick = tokio::time::interval(Duration::from_secs(interval_s.max(1)));
+    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut trouble = None;
+    loop {
+        tick.tick().await;
+        let result = source.poll().await;
+        // Once, not with every poll.
+        let error = result.as_ref().err().cloned();
+        if error != trouble {
+            match &error {
+                Some(e) => tracing::warn!("{e}"),
+                None => tracing::info!("The router answers again."),
+            }
+            trouble = error;
+        }
+        let now = chrono::Utc::now().timestamp();
+        // SQLite blocks.
+        let work = tokio::task::spawn_blocking(move || {
+            let snapshot = engine.ingest(now, result);
+            (engine, snapshot)
+        });
+        match work.await {
+            Ok((back, snapshot)) => {
+                engine = back;
+                out.send_replace(Arc::new(snapshot));
+            }
+            Err(e) => {
+                tracing::error!("the poller stopped: {e}");
+                return;
+            }
+        }
+    }
+}
