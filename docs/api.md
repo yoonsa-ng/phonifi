@@ -66,7 +66,7 @@ header, if there is one, must match `Host`.
 
 ### `POST /api/devices/<mac>/acknowledge`
 Body `{}`. Removes the "new" badge. `200 {"ok": true}`, or `404` for a device
-never seen. The badge disappears with the next poll.
+never seen. The badge disappears within a minute.
 
 ## Errors
 `{"ok": false, "error": "a sentence for the owner"}` with 400, 403, 404, 405,
