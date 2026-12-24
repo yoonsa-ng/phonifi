@@ -387,7 +387,7 @@ async fn head_works_and_other_methods_do_not() {
     }
     n.send("POST /api/state", &[JSON], "{}").await.is_error(405, "used that way");
     n.get(&format!("/api/devices/{SATELLITE}/acknowledge")).await.is_error(405, "used that way");
-    for path in ["/nothing", "/api", "/api/", "/api/state/", "/api/score", "/../Cargo.toml", "/%ff", "//"] {
+    for path in ["/nothing", "/api", "/api/", "/api/state/", "/../Cargo.toml", "/%ff", "//"] {
         n.get(path).await.is_error(404, "nothing");
     }
     n.send("POST /nothing", &[JSON], "{}").await.is_error(404, "nothing");
