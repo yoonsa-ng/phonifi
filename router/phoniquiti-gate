@@ -171,7 +171,9 @@ devices() {
             for (i = 2; i < NF; ) {
                 if ($(i + 1) !~ /^ *: *$/) { i += 2; continue }
                 if ($i in keep) {
-                    out = out (out == "" ? "" : ",\n") "        \"" $i "\": \"" $(i + 2) "\""
+                    # BusyBox takes a name before a bracket for a function.
+                    if (out != "") out = out ",\n"
+                    out = out "        \"" $i "\": \"" $(i + 2) "\""
                     if ($i == "DeviceMAC") ok = 1
                 }
                 i += 4
