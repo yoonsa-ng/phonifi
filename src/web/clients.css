@@ -1,1 +1,79 @@
-/* The clients panel. */
+/* The devices panel. */
+#clients .count { color: var(--soft); font-weight: 400; font-variant-numeric: tabular-nums; }
+#clients-title:focus-visible { outline-offset: 4px; }
+#clients .tools { flex: 1; justify-content: flex-end; }
+#clients .tools input[type="search"] { flex: 0 1 14rem; min-width: 8rem; }
+#clients .check { display: inline-flex; align-items: center; gap: .4rem; min-height: 2.25rem; cursor: pointer; }
+#clients .check input { width: 1.1rem; height: 1.1rem; min-height: 0; margin: 0; accent-color: var(--accent); }
+#clients .sort-cards { display: none; }
+
+/* Fixed columns, so that nothing moves sideways when a number changes. */
+#clients table { table-layout: fixed; }
+#clients th { padding: 0; vertical-align: bottom; }
+#clients td { padding: .5rem .4rem; font-size: .875rem; font-variant-numeric: tabular-nums; }
+#clients th.name { width: 29%; }
+#clients th.place { width: 13.5%; }
+#clients th.link { width: 15%; }
+#clients th.speed { width: 15%; }
+#clients th.signal { width: 14.5%; }
+#clients th.time { width: 13%; }
+#clients th button {
+  width: 100%; padding: .35rem .4rem; background: none; color: var(--soft); font-size: .8125rem; text-align: left;
+}
+#clients th button:hover, #clients th[aria-sort] button { color: var(--text); }
+#clients th[aria-sort] button::after { content: " ▲"; font-size: .65rem; }
+#clients th[aria-sort="descending"] button::after { content: " ▼"; }
+
+#clients tbody tr { cursor: pointer; }
+#clients tbody tr:hover { background: var(--raised); }
+#clients tbody tr.gone { opacity: .5; }
+#clients .who { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
+#clients .who > div { min-width: 0; }
+#clients .who > button { flex: none; }
+#clients .open {
+  min-height: 0; font-size: .9375rem; margin-right: .5rem; padding: 0; border: 0; background: none; color: var(--text); text-align: left; font-weight: 600;
+}
+#clients .open:hover { text-decoration: underline; }
+#clients .who .chip { margin: .1rem .35rem .1rem 0; font-size: .75rem; }
+#clients .chip.new { color: var(--text); border-color: var(--accent); }
+#clients .about { display: block; color: var(--soft); font-size: .8125rem; }
+#clients .unit { display: none; }
+#clients .strength { display: inline-flex; align-items: center; gap: .4rem; }
+#clients .bars { flex: none; }
+#clients .bars rect { fill: var(--line-strong); }
+#clients .bars[data-level="1"] rect:nth-child(-n+1), #clients .bars[data-level="2"] rect:nth-child(-n+2),
+#clients .bars[data-level="3"] rect:nth-child(-n+3), #clients .bars[data-level="4"] rect { fill: var(--text); }
+#clients .none { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; }
+
+@media (max-width: 60rem) { #clients .who { flex-wrap: wrap; } }
+
+/* Cards instead of a table. What they leave out is in the device's window. */
+@media (max-width: 47.99rem) {
+  #clients .tools { flex: 1 0 100%; }
+  /* Smaller text would make a phone zoom in. */
+  #clients .tools input[type="search"], #clients .tools select { min-height: 2.75rem; font-size: 1rem; }
+  #clients .tools input[type="search"] { flex: 1 1 100%; }
+  #clients .tools select { flex: 1 1 8rem; min-width: 0; }
+  #clients .tools .sort-cards { display: block; }
+  #clients .check, #clients .tools button { min-height: 2.75rem; }
+  #clients thead { display: none; }
+  #clients table, #clients td { display: block; }
+  #clients tbody { display: grid; gap: .5rem; grid-template-columns: repeat(auto-fill, minmax(min(100%, 17rem), 1fr)); }
+  #clients tbody tr {
+    display: flex; flex-wrap: wrap; align-content: flex-start; gap: .1rem .9rem; padding: .35rem .75rem .6rem;
+    border: 1px solid var(--line); border-radius: 8px;
+  }
+  #clients td { padding: 0; border: 0; color: var(--soft); font-size: .875rem; }
+  #clients td.name { flex: 1 0 100%; color: var(--text); }
+  /* The whole card can be pressed. */
+  #clients .open { min-height: 1.6rem; }
+  #clients .who { flex-wrap: nowrap; }
+  #clients .who > button { min-height: 2.75rem; }
+  #clients .unit { display: inline; }
+  #clients td.speed, #clients td.time { display: none; }
+  #clients [data-sort="speed"] td.speed, #clients [data-sort="time"] td.time { display: block; }
+}
+
+.device { display: grid; gap: .75rem; }
+.device .note { padding: .5rem .75rem; border-left: 4px solid var(--warning); background: var(--raised); }
+.device .old { opacity: .6; }
