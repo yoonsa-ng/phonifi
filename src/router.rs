@@ -40,9 +40,7 @@ impl RouterLink {
     fn with_control(config: &Config, control: Option<PathBuf>) -> anyhow::Result<Self> {
         let r = &config.router;
         let mut options: Vec<String> =
-            ["-T", "-F", "none", "-p", &r.port.to_string(), "-l", &r.user, "-i", &plain(&r.key_file)?]
-                .map(String::from)
-                .into();
+            ["-T", "-F", "none", "-p", &r.port.to_string(), "-l", &r.user].map(String::from).into();
         let nowhere = if cfg!(windows) { "NUL" } else { "/dev/null" };
         let mut set = |option: &str| options.extend(["-o".to_string(), option.to_string()]);
         for option in [
@@ -61,7 +59,9 @@ impl RouterLink {
         ] {
             set(option);
         }
-        // Quoted, because ssh splits these values at spaces.
+        // Quoted, because ssh splits these values at spaces. And not `-i`: if
+        // that file is missing, ssh tries the user's own keys instead.
+        set(&format!("IdentityFile=\"{}\"", plain(&r.key_file)?));
         set(&format!("UserKnownHostsFile=\"{}\"", plain(&r.known_hosts_file)?));
         set(&format!("GlobalKnownHostsFile={nowhere}"));
         if let Some(path) = &control {
@@ -269,8 +269,7 @@ mod tests {
         assert_eq!(command.as_std().get_program(), "ssh");
         let args = arguments(&command);
         let nowhere = if cfg!(windows) { "GlobalKnownHostsFile=NUL" } else { "GlobalKnownHostsFile=/dev/null" };
-        let mut expected: Vec<&str> =
-            vec!["-T", "-F", "none", "-p", "2222", "-l", "admin", "-i", "/var/lib/phoni quiti/router_key"];
+        let mut expected = vec!["-T", "-F", "none", "-p", "2222", "-l", "admin"];
         for option in [
             "BatchMode=yes",
             "IdentitiesOnly=yes",
@@ -284,6 +283,7 @@ mod tests {
             "ForwardAgent=no",
             "ForwardX11=no",
             "PermitLocalCommand=no",
+            "IdentityFile=\"/var/lib/phoni quiti/router_key\"",
             "UserKnownHostsFile=\"/etc/phoni quiti/known_hosts\"",
             nowhere,
             "ControlMaster=auto",
@@ -351,6 +351,11 @@ mod tests {
             ),
             ("root@192.168.50.1: Permission denied (publickey).\r\n", KeyRefused),
             ("Received disconnect from 192.168.50.1 port 22:2: Too many authentication failures\r\n", KeyRefused),
+            (
+                "no such identity: /var/lib/phoniquiti/router_key: No such file or directory\r\n\
+                 root@192.168.50.1: Permission denied (publickey).\r\n",
+                KeyRefused,
+            ),
             ("Load key \"/var/lib/phoniquiti/router_key\": error in libcrypto\r\n", KeyRefused),
             ("ssh: connect to host 192.168.50.1 port 22: Connection refused\r\n", Unreachable),
             ("ssh: connect to host 192.168.50.1 port 22: Connection timed out\r\n", Unreachable),
@@ -438,6 +443,26 @@ mod tests {
         assert_eq!(ask(pretend("hang"), Duration::from_millis(500)).await, Err(SourceError::Timeout));
         assert!(started.elapsed() < Duration::from_secs(10));
         assert!(matches!(ask(Command::new("no-such-program-here"), long).await, Err(SourceError::BadAnswer(_))));
+    }
+
+    /// With the real ssh, against somebody who hangs up at once.
+    #[tokio::test]
+    async fn a_poll_that_fails() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut c = config("");
+        c.router.host = "127.0.0.1".into();
+        c.router.port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move { while listener.accept().await.is_ok() {} });
+        let dir = tempfile::tempdir().unwrap();
+        let socket = dir.path().join("socket");
+        std::fs::write(&socket, "").unwrap();
+        let mut link = RouterLink::with_control(&c, cfg!(unix).then(|| socket.clone())).unwrap();
+        match link.poll().await {
+            Err(SourceError::Unreachable) => assert!(cfg!(windows) || !socket.exists(), "the next poll starts afresh"),
+            Err(SourceError::BadAnswer(what)) if what.contains("could not be started") => {}
+            other => panic!("{other:?}"),
+        }
+        server.abort();
     }
 
     #[tokio::test]

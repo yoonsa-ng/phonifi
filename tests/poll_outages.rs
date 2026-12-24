@@ -29,7 +29,10 @@ fn a_hang() {
     w.up();
     w.until(T0 + 1300);
     assert_eq!(w.outages()[1..], [outage(Hung, T0 + 610, T0 + 1170)]);
-    assert_eq!(w.events(), ["Upstairs stopped answering (up for 10 min before)", "Upstairs is back after 9 min"]);
+    assert_eq!(
+        w.events(),
+        ["Upstairs stopped answering (up for at least 10 min before)", "Upstairs is back after 9 min"]
+    );
 }
 
 #[test]
@@ -73,7 +76,7 @@ fn a_hang_that_ends_in_a_drop_is_one_outage() {
     assert_eq!(
         w.events(),
         [
-            "Upstairs stopped answering (up for 10 s before)",
+            "Upstairs stopped answering (up for at least 10 s before)",
             "Upstairs disconnected (not answering for 5 min before)",
             "Upstairs stopped answering (disconnected for 2 min before)",
             "Upstairs is back after 12 min",
@@ -93,7 +96,7 @@ fn a_degraded_satellite_ends_the_outage() {
     w.up();
     w.until(T0 + 500);
     let events = [
-        "Upstairs disconnected (up for 10 s before)",
+        "Upstairs disconnected (up for at least 10 s before)",
         "Upstairs answers only some checks (disconnected for 3 min before)",
         "Upstairs is back after 3 min",
     ];
@@ -134,7 +137,9 @@ fn a_log_that_is_off_by_a_minute_still_means_the_same_outage() {
         w.up();
         w.poll.link_events.push(returned(T0 + 235 + shift));
         w.until(T0 + 900);
-        assert_eq!(w.outages(), [outage(Down, T0 + 205 + shift, T0 + 235 + shift)], "{shift}");
+        // It was already gone in the poll at 210.
+        let start = T0 + 205.min(210 - shift) + shift;
+        assert_eq!(w.outages(), [outage(Down, start, T0 + 235 + shift)], "{shift}");
     }
 }
 
@@ -205,13 +210,26 @@ fn a_restart_during_an_outage() {
     w.restart();
     w.now += 300;
     assert_eq!(w.step().satellites[0].state, Unknown);
-    assert_eq!(w.step().satellites[0].state, Hung);
+    let s = w.step();
+    assert_eq!((s.satellites[0].state, s.satellites[0].since), (Hung, Some(T0 + 10)));
     assert_eq!(w.outages().len(), 1);
     w.until(T0 + 600);
     w.up();
     w.until(T0 + 700);
     assert_eq!(w.outages(), [outage(Hung, T0 + 10, T0 + 610)]);
-    assert_eq!(w.events(), ["Upstairs is back after 10 min"]);
+    assert_eq!(w.new_events(), ["Upstairs is back after 10 min"]);
+    // How long it has been up is known now, but not after another restart.
+    w.down();
+    w.until(T0 + 910);
+    assert_eq!(w.new_events(), ["Upstairs disconnected (up for 2 min before)"]);
+    w.up();
+    w.until(T0 + 2000);
+    w.restart();
+    w.until(T0 + 2300);
+    w.new_events();
+    w.down();
+    w.until(T0 + 2400);
+    assert_eq!(w.new_events(), ["Upstairs disconnected (up for at least 5 min before)"]);
 
     // Working again afterwards: it is over, but nobody watched it to the end.
     let mut w = World::new();
@@ -391,7 +409,8 @@ fn a_first_start_during_a_drop() {
     let mut w = World::new();
     w.down();
     w.poll.link_events = vec![lost(T0 - 9000), returned(T0 - 8000), lost(T0 - 555)];
-    w.steps(2);
+    let s = w.steps(2);
+    assert_eq!(s.satellites[0].since, Some(T0 - 555));
     let open = Outage { ended_at: None, dark_s: 565, ..outage(Down, T0 - 555, T0) };
     assert_eq!(w.outages(), [outage(Down, T0 - 9000, T0 - 8000), open]);
     w.up();
@@ -471,7 +490,7 @@ fn an_hour_without_the_router_during_an_outage() {
     // Only what was seen counts as dark.
     assert_eq!(o.dark_s, 290);
     let events = w.events();
-    assert_eq!(events[0], "Upstairs disconnected (up for 10 s before)");
+    assert_eq!(events[0], "Upstairs disconnected (up for at least 10 s before)");
     assert_eq!(events[1..], ["The router did not answer", "The router answers again after 60 min", "Upstairs is back"]);
 
     // If the log knows when, that is better.
@@ -534,4 +553,105 @@ fn a_failing_history_stops_nothing() {
     w.up();
     let s = w.steps(10);
     assert_eq!((s.satellites[0].state, s.clients.len()), (Up, 1));
+}
+
+// ---------------------------------------------------------------------------
+// Anything can happen
+// ---------------------------------------------------------------------------
+
+/// Repeatable random numbers.
+struct Dice(u64);
+impl Dice {
+    fn roll(&mut self, from: i64, to: i64) -> i64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        from + (self.0 % (to - from + 1) as u64) as i64
+    }
+    fn one_in(&mut self, n: i64) -> bool {
+        self.roll(1, n) == 1
+    }
+}
+
+/// Half a day of random hangs, drops, lost polls and restarts. Whatever
+/// happens, the outages have to be possible, and close to the truth.
+#[test]
+fn random_histories() {
+    for seed in 1..=40 {
+        let mut dice = Dice(seed * 0x9e37_79b9);
+        // The truth: (state, from, to), without a gap.
+        let mut truth: Vec<(SatState, Ts, Ts)> = vec![];
+        let mut t = T0 - 20_000;
+        while t < T0 + 40_000 {
+            let up = if dice.one_in(4) { dice.roll(5, 200) } else { dice.roll(200, 8000) };
+            truth.push((Up, t, t + up));
+            t += up;
+            for state in [Hung, Down] {
+                if dice.one_in(2) {
+                    let dark = if dice.one_in(3) { dice.roll(3, 30) } else { dice.roll(30, 1500) };
+                    truth.push((state, t, t + dark));
+                    t += dark;
+                }
+            }
+        }
+        truth.push((Up, t, Ts::MAX));
+        let log: Vec<LinkEvent> = truth
+            .iter()
+            .filter(|(state, ..)| *state == Down)
+            .flat_map(|(_, from, to)| [lost(*from), returned(*to)])
+            .collect();
+
+        let mut w = World::new();
+        let mut absent_until = 0;
+        while w.now < t + 600 {
+            match truth.iter().find(|(_, _, to)| w.now + 10 < *to).unwrap().0 {
+                Hung => w.hung(),
+                Down => w.down(),
+                _ => w.up(),
+            }
+            let past: Vec<LinkEvent> = log.iter().filter(|e| e.at <= w.now + 10).copied().collect();
+            w.poll.link_events = past[past.len().saturating_sub(20)..].to_vec();
+            if dice.one_in(700) {
+                absent_until = w.now + dice.roll(10, 2000);
+            }
+            if dice.one_in(700) {
+                w.restart();
+                w.now += dice.roll(0, 200) * 10;
+                continue;
+            }
+            if w.now < absent_until || dice.one_in(30) {
+                w.fail();
+            } else {
+                w.step();
+            }
+
+            let all = w.outages();
+            for (i, o) in all.iter().enumerate() {
+                let end = o.ended_at.unwrap_or(w.now);
+                let what = format!("seed {seed}, at {}: {o:?}", w.now - T0);
+                assert!(o.started_at <= end && (0..=end - o.started_at).contains(&o.dark_s), "{what}");
+                assert!(o.ended_at.is_some() || i + 1 == all.len(), "{what}");
+                assert!(i == 0 || all[i - 1].ended_at.unwrap() < o.started_at, "{what} overlaps");
+                let real = |&&(state, from, to): &&(SatState, Ts, Ts)| state != Up && from <= end && to >= o.started_at;
+                assert!(truth.iter().any(|x| real(&x)), "{what} never happened");
+                if o.kind == Hung {
+                    assert!(truth.iter().filter(real).any(|x| x.0 == Hung), "{what} is no hang");
+                }
+            }
+        }
+        w.poll.link_events = log[log.len().saturating_sub(20)..].to_vec();
+        w.up();
+        w.steps(5);
+        // Every drop is there: seen, or read from the log. The log is short, so
+        // the oldest ones may have left it before the first poll.
+        let all = w.outages();
+        for (state, from, to) in truth.iter().filter(|x| x.2 >= T0) {
+            let covered = all.iter().filter(|o| o.started_at <= *from && o.ended_at.unwrap() >= *to).count();
+            assert!(*state != Down || covered == 1, "seed {seed}: a drop at {}..{} in {all:#?}", from - T0, to - T0);
+        }
+        // And nothing changes when nothing happens.
+        w.restart();
+        w.steps(20);
+        assert_eq!(w.outages(), all, "seed {seed}");
+    }
 }

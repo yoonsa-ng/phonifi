@@ -28,8 +28,13 @@ pub fn entered(state: SatState) -> &'static str {
     }
 }
 
+/// A duration whose beginning nobody may have seen.
+pub fn lasted(seconds: i64, seen: bool) -> String {
+    format!("{}{}", if seen { "" } else { "at least " }, duration(seconds))
+}
+
 /// ` (up for 3 h before)`
-pub fn before(state: SatState, seconds: Option<i64>) -> String {
+pub fn before(state: SatState, lasted: Option<String>) -> String {
     let was = match state {
         SatState::Up => "up",
         SatState::Degraded => "unsteady",
@@ -37,7 +42,7 @@ pub fn before(state: SatState, seconds: Option<i64>) -> String {
         SatState::Down => "disconnected",
         SatState::Unknown => return String::new(),
     };
-    seconds.map_or_else(String::new, |s| format!(" ({was} for {} before)", duration(s)))
+    lasted.map_or_else(String::new, |lasted| format!(" ({was} for {lasted} before)"))
 }
 
 #[cfg(test)]

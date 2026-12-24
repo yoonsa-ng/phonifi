@@ -309,6 +309,11 @@ impl Engine {
             let state = s.tracker.state;
             let turn = s.book.follow(now, state, change.map(|c| c.at), &drops, history);
             s.book.consult(now, &drops, history);
+            if change.is_some_and(|c| c.from == SatState::Unknown) {
+                if let Some(start) = s.book.dark_since(state) {
+                    s.tracker.backdate(start);
+                }
+            }
             s.cut_off = state.is_dark() || checks.verdict() == Some(SatState::Down);
             if matches!(turn, Turn::Light(_)) || change.is_some_and(|c| c.from.is_dark() && !c.to.is_dark()) {
                 s.returned = Some(now);
@@ -342,12 +347,15 @@ impl Engine {
         if c.from == c.to || (c.from == SatState::Unknown && turn == Turn::Nothing) {
             return;
         }
-        let lasted = c.from_since.map(|since| c.at - since);
+        let lasted = c.from_since.map(|since| words::lasted(c.at - since, c.from_seen));
         let mut text = format!("{} {}", self.satellite_name(i), words::entered(c.to));
         if c.to == SatState::Up {
-            let lasted = if let Turn::Light(dark) = turn { dark } else { lasted.filter(|_| !c.from.is_dark()) };
+            let lasted = match turn {
+                Turn::Light(dark) => dark.map(words::duration),
+                _ => lasted.filter(|_| !c.from.is_dark()),
+            };
             if let Some(lasted) = lasted {
-                text += &format!(" after {}", words::duration(lasted));
+                text += &format!(" after {lasted}");
             }
         } else {
             if c.to.is_dark() && !c.from.is_dark() {

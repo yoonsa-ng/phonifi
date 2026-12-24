@@ -238,7 +238,7 @@ fn a_dark_satellite_takes_its_devices_with_it() {
             let events = w.new_events();
             assert_eq!(events.len(), 1, "{events:?}");
             let did = if w.outages()[0].kind == SatState::Down { "disconnected" } else { "stopped answering" };
-            assert_eq!(events[0], format!("Upstairs {did}, 5 devices went with it (up for 50 s before)"));
+            assert_eq!(events[0], format!("Upstairs {did}, 5 devices went with it (up for at least 50 s before)"));
 
             // They come back one after the other.
             w.up();

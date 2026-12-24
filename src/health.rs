@@ -46,6 +46,8 @@ impl Checks {
 pub struct Tracker {
     pub state: SatState,
     pub since: Option<Ts>,
+    /// Whether Phoniquiti saw it begin.
+    seen: bool,
     pub failing: Vec<Check>,
     /// A different state, seen by the last poll only.
     candidate: Option<(SatState, Ts)>,
@@ -58,6 +60,8 @@ pub struct Change {
     /// `Unknown` only at the start; a time without the router is skipped.
     pub from: SatState,
     pub from_since: Option<Ts>,
+    /// `false`: it was already so when Phoniquiti first looked.
+    pub from_seen: bool,
     pub to: SatState,
     /// The first of the two polls.
     pub at: Ts,
@@ -65,7 +69,7 @@ pub struct Change {
 
 impl Default for Tracker {
     fn default() -> Self {
-        Self { state: SatState::Unknown, since: None, failing: vec![], candidate: None, before: None }
+        Self { state: SatState::Unknown, since: None, seen: false, failing: vec![], candidate: None, before: None }
     }
 }
 
@@ -86,10 +90,22 @@ impl Tracker {
             }
         };
         let (from, from_since) = self.before.take().unwrap_or((self.state, self.since));
+        let from_seen = self.seen;
         self.state = to;
-        self.since = if from == to { from_since } else { Some(at) };
+        if from == to {
+            self.since = from_since;
+        } else {
+            self.since = Some(at);
+            self.seen = from != SatState::Unknown;
+        }
         self.failing = checks.failing();
-        Some(Change { from, from_since, to, at })
+        Some(Change { from, from_since, from_seen, to, at })
+    }
+
+    /// The first state was found to have begun earlier.
+    pub fn backdate(&mut self, since: Ts) {
+        self.since = Some(since);
+        self.seen = true;
     }
 
     /// A failed poll: the next one is not "in a row" with the last.
@@ -183,6 +199,15 @@ impl OutageBook {
         }
     }
 
+    /// When the satellite went into this dark state, if the outage consists of
+    /// nothing else.
+    pub fn dark_since(&self, state: SatState) -> Option<Ts> {
+        self.last
+            .as_ref()
+            .filter(|o| o.ended_at.is_none() && o.kind == state && o.aftershocks == 0)
+            .map(|o| o.started_at)
+    }
+
     fn save(&mut self, now: Ts, history: &dyn History) {
         let Some(o) = &mut self.last else { return };
         match history.save_outage(o) {
@@ -238,12 +263,14 @@ impl OutageBook {
                 let start = exact.unwrap_or(at);
                 match last {
                     Some(o) if end.is_some_and(|end| (start - end).abs() <= SLACK_S) => {
+                        o.started_at = o.started_at.min(start);
                         o.ended_at = None;
                         o.aftershocks += 1;
                         if state == SatState::Down {
                             o.kind = state;
                         }
-                        self.stretch = Some((start, o.dark_s));
+                        // No second is counted twice, should the clocks differ.
+                        self.stretch = Some((start.max(end.unwrap_or(start)), o.dark_s));
                     }
                     _ => {
                         *last = Some(Outage {
@@ -286,10 +313,11 @@ impl OutageBook {
 
     fn light(&mut self, now: Ts, at: Ts, history: &dyn History) -> Turn {
         let Some(o) = self.last.as_mut().filter(|o| o.ended_at.is_none()) else { return Turn::Nothing };
-        o.ended_at = Some(at.max(o.started_at));
+        let end = at.max(o.started_at);
+        o.ended_at = Some(end);
         let watched = self.stretch.take().map(|(since, before)| {
             let length = (at - since).max(0);
-            o.dark_s = before + length;
+            o.dark_s = (before + length).min(end - o.started_at);
             length
         });
         self.rough_end = o.kind == SatState::Down && self.last_dark == SatState::Down;
@@ -301,11 +329,27 @@ impl OutageBook {
     /// the log knows when. Not a hang, which never shows there.
     pub fn catch_up(&mut self, now: Ts, log: &[Drop], history: &dyn History) {
         let Some(o) = self.last.as_mut().filter(|o| o.ended_at.is_none() && o.kind == SatState::Down) else { return };
+        // It was dark until then at least, not counting the breaks.
         let seen_dark = o.started_at + o.dark_s;
-        let own = |d: &&Drop| d.0 <= seen_dark + SLACK_S && d.1.is_some_and(|back| back >= seen_dark - SLACK_S);
-        let Some(back) = log.iter().rfind(own).and_then(|d| d.1) else { return };
+        let again = o.aftershocks as usize;
+        let latest = seen_dark + SLACK_S * (again as i64 + 1);
+        let own: Vec<(Ts, Ts)> = log
+            .iter()
+            .filter_map(|&(lost, back)| Some((lost, back?)))
+            .filter(|(lost, _)| (o.started_at - SLACK_S..=latest).contains(lost))
+            .collect();
+        // With fewer drops in the log than in the outage, its last part was a
+        // hang.
+        let away = |(lost, back): (Ts, Ts)| (seen_dark - back).max(lost - seen_dark).max(0);
+        let Some(this) = (again..own.len()).min_by_key(|i| away(own[*i])) else { return };
+        let back = own[this].1;
+        if back < seen_dark - SLACK_S {
+            return;
+        }
         let end = back.max(o.started_at);
-        o.dark_s = if o.aftershocks == 0 { end - o.started_at } else { o.dark_s + (end - seen_dark).max(0) };
+        let all = end - o.started_at;
+        let lost: i64 = own[..=this].iter().map(|d| d.1 - d.0).sum();
+        o.dark_s = if again == 0 { all } else { o.dark_s.max(lost).min(all) };
         o.ended_at = Some(end);
         self.stretch = None;
         self.rough_end = false;
@@ -364,7 +408,7 @@ impl OutageBook {
         let (Some(first), Some(last)) = (own.first(), own.last()) else { return };
         let seen_dark = start + o.dark_s;
         if self.rough_start && first.0 <= start + SLACK_S {
-            o.started_at = first.0;
+            o.started_at = first.0.min(start);
             self.rough_start = false;
         }
         if self.rough_end && (near(last.1, end) || (seen_dark - SLACK_S..end).contains(&last.1)) {
@@ -390,7 +434,8 @@ impl OutageBook {
 }
 
 /// When the link was lost that is still missing, unless the log's line about
-/// it is about something else.
+/// it is about something else. Never later than it was seen to be missing,
+/// however far the router's clock is ahead.
 fn still_lost(log: &[Drop], floor: Ts, seen_at: Ts) -> Option<Ts> {
-    log.last().filter(|d| d.1.is_none() && d.0 > floor && d.0 <= seen_at + SLACK_S).map(|d| d.0)
+    log.last().filter(|d| d.1.is_none() && d.0 > floor && d.0 <= seen_at + SLACK_S).map(|d| d.0.min(seen_at))
 }
