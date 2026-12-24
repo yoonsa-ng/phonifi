@@ -1,1 +1,82 @@
-/* The header panel. */
+/* The bar at the top. It scrolls away with the page: on a phone it would take
+   a fifth of the screen, and the one thing that must stay in sight, that the
+   data is old, is the sticky #alert's to say. */
+#top {
+  display: grid; align-items: center; gap: .5rem 1.25rem; padding-block: .75rem;
+  grid-template: "brand status score tools" "facts facts facts facts" / auto minmax(0, 1fr) auto auto;
+  /* A band across the whole window, although #top itself is not that wide. */
+  background: var(--card); box-shadow: 0 0 0 100vmax var(--card); clip-path: inset(0 -100vmax);
+}
+#top p, #top h1, #top dl, #top dd { margin: 0; }
+
+#top .brand { grid-area: brand; display: grid; grid-template-columns: auto auto; justify-content: start; align-items: center; gap: .15rem .6rem; }
+#top .mark { grid-row: 1 / 3; width: 2.25rem; height: 2.25rem; }
+#top h1 { font-size: 1.125rem; font-weight: 650; line-height: 1.3; }
+#top .about { display: flex; align-items: center; gap: .5rem; font-size: .8125rem; line-height: 1.3; white-space: nowrap; }
+#top .about .chip { padding-block: 0; font-size: .75rem; line-height: 1.3; }
+
+/* Room for two lines, so that the page below stays put when the words change. */
+#top .status {
+  grid-area: status; display: grid; grid-template-columns: auto minmax(0, 1fr); align-content: center;
+  column-gap: .65rem; min-height: 4.1rem;
+}
+#top .shape { grid-row: 1 / 3; align-self: center; width: 1.9rem; height: 1.9rem; }
+#top .shape svg { display: block; fill: none; stroke: var(--soft); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#top .shape .good { stroke: var(--good-text); }
+#top .shape .warning { stroke: var(--warning-text); }
+#top .shape .critical { stroke: var(--critical-text); }
+#top .shape .outline { fill: currentColor; fill-opacity: .06; }
+#top .sentence { font-size: 1.0625rem; font-weight: 600; line-height: 1.3; text-wrap: balance; }
+#top .age { min-height: 1.2rem; font-size: .8125rem; line-height: 1.2rem; }
+
+#top .score {
+  grid-area: score; display: flex; align-items: center; gap: .6rem; padding: .2rem .5rem; border-color: transparent;
+  text-align: left;
+}
+#top .score:hover, #top .look:hover, #top .details:hover { background: var(--raised); }
+#top .ring { position: relative; width: 3rem; height: 3rem; }
+#top .ring svg { display: block; fill: none; stroke-width: 4; transform: rotate(-90deg); }
+#top .track { stroke: var(--line); }
+#top .good .arc { stroke: var(--good); }
+#top .warning .arc { stroke: var(--warning); }
+#top .critical .arc { stroke: var(--critical); }
+#top .number { position: absolute; inset: 0; display: grid; place-items: center; font-size: 1.0625rem; font-weight: 650; }
+#top .caption { display: grid; font-size: .875rem; line-height: 1.25; }
+#top .of { font-size: .8125rem; font-weight: 400; }
+
+#top .top-tools { grid-area: tools; display: flex; align-items: center; gap: .5rem; }
+#top .look { display: grid; place-items: center; width: 2.5rem; min-height: 2.5rem; padding: 0; }
+#top .look svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#top .details { display: none; }
+
+#top-facts { grid-area: facts; display: flex; flex-wrap: wrap; gap: .4rem 2rem; }
+#top-facts dt { color: var(--soft); font-size: .8125rem; line-height: 1.3; }
+#top-facts dd { font-weight: 600; line-height: 1.35; }
+.stale #top-facts, .stale #top .score > * { opacity: .55; filter: grayscale(1); }
+
+@media (min-width: 80rem) {
+  #top { grid-template: "brand status facts score tools" / auto minmax(0, 1fr) auto auto auto; }
+  #top-facts { flex-wrap: nowrap; gap: 1.5rem; }
+}
+@media (max-width: 40rem) {
+  #top { gap: .4rem .5rem; grid-template: "brand tools tools" "status status score" "facts facts facts" / minmax(0, 1fr) auto auto; }
+  #top .look { width: 2.75rem; min-height: 2.75rem; }
+  #top .score { display: grid; justify-items: center; gap: .1rem; padding: .2rem .3rem; }
+  #top .caption { font-size: .8125rem; }
+  #top .of { display: none; }
+  #top .details { display: block; }
+  #top-facts { display: none; }
+  #top-facts.open { display: grid; gap: .3rem; padding-top: .5rem; border-top: 1px solid var(--line); }
+  #top-facts > div { display: flex; justify-content: space-between; gap: 1rem; }
+  #top-facts dt { font-size: .9375rem; }
+}
+
+/* The window behind the score: a receipt, then the rules. */
+.score-window table { margin-bottom: .4rem; }
+.score-window td { padding-inline: 0; vertical-align: top; }
+.score-window td:last-child { padding-left: 1rem; text-align: right; white-space: nowrap; }
+.score-window .sum td { border-bottom: 0; border-top: 1px solid var(--line-strong); font-size: 1.0625rem; font-weight: 650; }
+.score-window p.soft { font-size: .8125rem; }
+.score-window h3 { margin-top: 1.25rem; }
+.score-window ul { margin: .4rem 0 0; padding-left: 1.1rem; color: var(--soft); font-size: .875rem; }
+.score-window li + li { margin-top: .3rem; }
