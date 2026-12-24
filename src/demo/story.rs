@@ -1,7 +1,8 @@
 //! What is happening at `t` seconds after the demo's start.
 
 use super::net::*;
-use crate::model::SatState;
+use crate::control::Order;
+use crate::model::{Mac, SatState};
 
 /// The story repeats every 30 minutes.
 pub const LOOP: i64 = 30 * MIN;
@@ -16,6 +17,16 @@ const ROUTER_GONE: std::ops::Range<i64> = 14 * MIN..15 * MIN;
 const GARAGE_DEAF: std::ops::Range<i64> = 18 * MIN..20 * MIN;
 /// A held outage starts this late, so that there is something to lose.
 const CALM_FIRST: i64 = 30;
+
+// What the buttons do, in seconds after they were pressed.
+const REBOOT_FROM: i64 = 4;
+const SATELLITE_BACK: i64 = REBOOT_FROM + 90;
+/// The router's uptime counts from here, long before it answers.
+const ROUTER_BOOTS: i64 = 30;
+const ROUTER_BACK: i64 = REBOOT_FROM + 2 * MIN;
+/// The satellites find the router again a little later.
+const SATELLITES_FOLLOW: i64 = ROUTER_BACK + 20;
+const DEVICE_BACK: i64 = 20;
 
 /// What the demo shows: the whole story, or one situation for ever.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +57,8 @@ impl Scene {
 
 pub struct Story {
     pub scene: Scene,
+    /// What the buttons asked for and when, oldest first.
+    pub orders: Vec<(i64, Order)>,
 }
 
 /// A device on the network.
@@ -68,13 +81,50 @@ fn loop_at(t: i64) -> (i64, i64) {
     (t / LOOP, t % LOOP)
 }
 
+/// The dark spells that belong together end when the satellite is rebooted.
+fn cure(spells: &mut Vec<Spell>, off: i64, on: i64) {
+    let (Some(first), Some(last)) = (spells.first(), spells.last()) else { return };
+    if first.from < on && last.to > off {
+        spells.retain(|s| s.from < off);
+        if let Some(last) = spells.last_mut() {
+            last.to = last.to.min(off);
+        }
+    }
+}
+
 impl Story {
     pub fn reachable(&self, t: i64) -> bool {
-        match self.scene {
-            Scene::Story => !ROUTER_GONE.contains(&loop_at(t).1),
-            Scene::Unreachable => t < CALM_FIRST,
-            _ => true,
-        }
+        let rebooting = self.router_reboots().any(|at| (at + REBOOT_FROM..at + ROUTER_BACK).contains(&t));
+        !rebooting
+            && match self.scene {
+                Scene::Story => !ROUTER_GONE.contains(&loop_at(t).1),
+                Scene::Unreachable => t < CALM_FIRST,
+                _ => true,
+            }
+    }
+
+    fn router_reboots(&self) -> impl Iterator<Item = i64> + '_ {
+        self.orders.iter().filter(|(_, order)| *order == Order::RebootRouter).map(|(at, _)| *at)
+    }
+
+    /// The router's last start before `t`.
+    pub fn boot(&self, t: i64) -> i64 {
+        self.router_reboots().map(|at| at + ROUTER_BOOTS).filter(|at| *at <= t).last().unwrap_or(BOOT)
+    }
+
+    /// When its Wi-Fi answered again after that.
+    pub fn booted(&self, t: i64) -> i64 {
+        self.router_reboots().map(|at| at + ROUTER_BACK).filter(|at| *at <= t).last().unwrap_or(BOOTED)
+    }
+
+    /// When a device that was disconnected may be back, if it ever was.
+    fn let_back(&self, mac: Mac, t: i64) -> Option<i64> {
+        let kicks = self.orders.iter().filter(|(at, order)| *order == Order::Disconnect(mac) && *at <= t);
+        kicks.last().map(|(at, _)| at + DEVICE_BACK)
+    }
+
+    pub fn on_routers_wifi(&self, mac: Mac, t: i64) -> bool {
+        self.present(t).iter().any(|s| s.dev.mac == mac && s.unit == Unit::Router && matches!(s.dev.via, Via::Wifi(..)))
     }
 
     pub fn answers_ping(&self, unit: Unit, t: i64) -> bool {
@@ -88,22 +138,36 @@ impl Story {
     /// The dark spells of a satellite that began by `t`, oldest first. Of the
     /// story's own, the last few loops are enough for the router's log.
     pub fn spells(&self, unit: Unit, t: i64) -> Vec<Spell> {
-        let mut out: Vec<Spell> = PAST.iter().filter(|o| o.unit == unit).flat_map(|o| o.spells()).collect();
+        let mut troubles: Vec<Vec<Spell>> = vec![];
         if unit == Unit::Upstairs {
-            let held = |state| Spell { state, from: CALM_FIRST, to: i64::MAX };
+            let held = |state| vec![Spell { state, from: CALM_FIRST, to: i64::MAX }];
             match self.scene {
                 Scene::Story => {
                     let n = loop_at(t).0;
                     for base in ((n - 4).max(0)..=n).map(|n| n * LOOP) {
-                        out.extend(UPSTAIRS_DARK.map(|s| Spell { from: base + s.from, to: base + s.to, ..s }));
+                        let spells = UPSTAIRS_DARK.map(|s| Spell { from: base + s.from, to: base + s.to, ..s });
+                        troubles.push(spells.into());
                     }
                 }
-                Scene::Hung => out.push(held(SatState::Hung)),
-                Scene::Down => out.push(held(SatState::Down)),
+                Scene::Hung => troubles.push(held(SatState::Hung)),
+                Scene::Down => troubles.push(held(SatState::Down)),
                 _ => {}
             }
         }
+        let mut out: Vec<Spell> = PAST.iter().filter(|o| o.unit == unit).flat_map(|o| o.spells()).collect();
+        for (at, order) in self.orders.iter().filter(|_| unit != Unit::Router) {
+            let back = match order {
+                Order::RebootSatellite(mac) if *mac == unit.mac() => at + SATELLITE_BACK,
+                Order::RebootRouter => at + SATELLITES_FOLLOW,
+                _ => continue,
+            };
+            let off = at + REBOOT_FROM;
+            troubles.iter_mut().for_each(|t| cure(t, off, back));
+            out.push(Spell { state: SatState::Down, from: off, to: back });
+        }
+        out.extend(troubles.into_iter().flatten());
         out.retain(|s| s.from <= t);
+        out.sort_by_key(|s| s.from);
         out
     }
 
@@ -115,7 +179,8 @@ impl Story {
     /// Wi-Fi came up.
     pub fn link_since(&self, unit: Unit, t: i64) -> i64 {
         let returns = self.spells(unit, t).into_iter().filter(|s| s.state == SatState::Down && s.to <= t).map(|s| s.to);
-        returns.max().map_or(BOOTED, |back| back.max(BOOTED))
+        let booted = self.booted(t);
+        returns.max().map_or(booted, |back| back.max(booted))
     }
 
     /// The last moment up to `t` at which the satellite could report.
@@ -137,6 +202,7 @@ impl Story {
             // Wi-Fi devices take a moment to find a unit that came back.
             let settle = if let Via::Wired(..) = dev.via { 0 } else { 3 + (hash(dev.seed(), 0) % 25) as i64 };
             let since = (link_since + settle).max(joined.unwrap_or(i64::MIN));
+            let since = since.max(self.let_back(dev.mac, t).unwrap_or(i64::MIN));
             (up && since <= t).then_some(Seen { dev, unit, since })
         };
         DEVICES.iter().copied().chain(self.new_phones(t)).filter_map(seen).collect()
@@ -170,6 +236,8 @@ impl Story {
             let (dev, left) = (find(TABLET), n * LOOP + TABLET_MOVES);
             out.push(Ghost { dev, since: self.tablet(&dev, left - 1).1.unwrap_or(0), left });
         }
+        // A restart empties the router's list.
+        out.retain(|g| g.left > self.booted(t));
         out
     }
 

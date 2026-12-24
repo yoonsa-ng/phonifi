@@ -41,7 +41,7 @@ struct Station {
 pub fn poll(story: &Story, start: Ts, t: i64) -> Vec<u8> {
     let mut out = Vec::with_capacity(24_000);
     line!(out, "@@phoniquiti 1");
-    system(&mut out, t);
+    system(&mut out, t, t - story.boot(t));
     line!(out, "@@internet\n1");
     stations(&mut out, story, t);
     satellites(&mut out, story, t);
@@ -79,9 +79,8 @@ fn last_tick(t: i64, phase: i64, period: i64) -> i64 {
     t - (t - phase).rem_euclid(period)
 }
 
-fn system(out: &mut Vec<u8>, t: i64) {
+fn system(out: &mut Vec<u8>, t: i64, up: i64) {
     const CORES: i64 = 4;
-    let up = t - BOOT;
     let busy = grow(901, up, 47.0);
     let part = |percent: u64| busy * percent / 100;
     let waiting = grow(902, up, 0.003);
@@ -385,7 +384,7 @@ fn satellite_log(out: &mut Vec<u8>, story: &Story, start: Ts, t: i64) {
     for unit in Unit::SATELLITES {
         let (mac, ip) = (upper(unit.mac()), unit.ip());
         // A restart empties the log.
-        for s in story.spells(unit, t).iter().filter(|s| s.state == SatState::Down && s.from > BOOTED) {
+        for s in story.spells(unit, t).iter().filter(|s| s.state == SatState::Down && s.from > story.booted(t)) {
             log.push((s.from, format!("[agent.c:393] check satellite connection: {ip} disconnected")));
             log.push((s.from, format!("[agent.c:416] satellite {mac} disconnect")));
             if s.to <= t {

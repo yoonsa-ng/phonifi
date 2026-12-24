@@ -1,7 +1,8 @@
-//! The SSH link to the router: runs the system's `ssh` with the one command
-//! the router allows for reading, `poll`.
+//! The SSH link to the router: runs the system's `ssh` with one of the four
+//! requests the router allows. `poll` reads; the others are the buttons.
 
 use crate::config::{CanaryConfig, Config};
+use crate::control::{Commander, NotDone, Order, Sending};
 use crate::source::{RawPoll, Source, SourceError};
 use anyhow::bail;
 use std::io::ErrorKind;
@@ -15,20 +16,35 @@ use tokio::process::Command;
 use tokio::time::timeout;
 
 const POLL_LIMIT: Duration = Duration::from_secs(9);
+/// The router in turn has to wait for a satellite that may be half dead.
+const ORDER_LIMIT: Duration = Duration::from_secs(20);
 const HANG_UP_LIMIT: Duration = Duration::from_secs(1);
 const CANARY_LIMIT: Duration = Duration::from_secs(2);
 const MAX_ANSWER: usize = 1 << 20;
 const MAX_COMPLAINT: usize = 16 << 10;
+/// Characters of the router's own sentence that the owner gets to see.
+const MAX_SENTENCE: usize = 200;
 /// The system allows about 104 bytes, and ssh adds 17 while it sets one up.
 const MAX_CONTROL_PATH: usize = 85;
 
-pub struct RouterLink {
+/// How to reach the router.
+#[derive(Clone)]
+struct Line {
     /// Everything between `ssh` and the host.
     options: Vec<String>,
     host: String,
     /// The socket of the connection that stays open between polls.
     control: Option<PathBuf>,
+}
+
+pub struct RouterLink {
+    line: Line,
     canary: Option<CanaryConfig>,
+}
+
+/// Sends the buttons' orders over the same connection as the polls.
+pub struct RouterCommander {
+    line: Line,
 }
 
 impl RouterLink {
@@ -69,14 +85,25 @@ impl RouterLink {
             set("ControlPersist=60");
             set(&format!("ControlPath=\"{}\"", plain(path)?));
         }
-        Ok(Self { options, host: r.host.clone(), control, canary: config.canary.clone() })
+        Ok(Self { line: Line { options, host: r.host.clone(), control }, canary: config.canary.clone() })
     }
 
+    pub fn commander(&self) -> RouterCommander {
+        RouterCommander { line: self.line.clone() }
+    }
+}
+
+impl Line {
     fn ssh(&self, last: &[&str]) -> Command {
         let mut command = Command::new("ssh");
         // The messages are matched, so they have to be in English.
         command.args(&self.options).args(last).env("LC_ALL", "C");
         command
+    }
+
+    /// `request`: one of the four that `phoniquiti-gate` knows.
+    fn request(&self, request: &str) -> Command {
+        self.ssh(&["--", &self.host, request])
     }
 
     /// Close the shared connection, so that the next poll does not inherit
@@ -98,11 +125,29 @@ impl Source for RouterLink {
                 None => None,
             }
         };
-        let (answer, canary_ok) = tokio::join!(ask(self.ssh(&["--", &self.host, "poll"]), POLL_LIMIT), canary);
+        let (answer, canary_ok) = tokio::join!(ask(self.line.request("poll"), POLL_LIMIT), canary);
         if answer.is_err() {
-            self.hang_up().await;
+            self.line.hang_up().await;
         }
         Ok(RawPoll { taken_at: chrono::Utc::now().timestamp(), text: answer?, canary_ok })
+    }
+}
+
+impl Commander for RouterCommander {
+    fn send(&self, order: Order) -> Sending<'_> {
+        // Unlike a failed poll, a failure here does not hang up: a poll may be
+        // running over the same connection.
+        Box::pin(async move { taken(run(self.line.request(&words(order)), ORDER_LIMIT).await) })
+    }
+}
+
+/// The router's word for an order. Nothing in it comes from outside but the
+/// digits of an address.
+fn words(order: Order) -> String {
+    match order {
+        Order::Disconnect(mac) => format!("kick {mac}"),
+        Order::RebootSatellite(mac) => format!("reboot-satellite {mac}"),
+        Order::RebootRouter => "reboot-router".into(),
     }
 }
 
@@ -157,8 +202,20 @@ async fn is_alive(host: &str, port: u16, limit: Duration) -> bool {
     }
 }
 
-/// Run ssh to its end and judge what came back.
-async fn ask(mut command: Command, limit: Duration) -> Result<Vec<u8>, SourceError> {
+async fn ask(command: Command, limit: Duration) -> Result<Vec<u8>, SourceError> {
+    let ended = run(command, limit).await?;
+    judge(ended.code, ended.text, &ended.complaint)
+}
+
+/// What is left of an ssh that ended by itself.
+struct Ended {
+    code: Option<i32>,
+    text: Vec<u8>,
+    /// From stderr.
+    complaint: String,
+}
+
+async fn run(mut command: Command, limit: Duration) -> Result<Ended, SourceError> {
     command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
     let mut child = command.spawn().map_err(|e| {
         tracing::error!("cannot run ssh: {e}");
@@ -191,7 +248,7 @@ async fn ask(mut command: Command, limit: Duration) -> Result<Vec<u8>, SourceErr
         Ok(Ok((text, _))) if text.len() > MAX_ANSWER => {
             Err(SourceError::BadAnswer("it was longer than one megabyte".into()))
         }
-        Ok(Ok((text, code))) => judge(code, text, &complaint),
+        Ok(Ok((text, code))) => Ok(Ended { code, text, complaint }),
     }
 }
 
@@ -205,21 +262,66 @@ async fn listen(mut from: impl AsyncRead + Unpin, into: Arc<Mutex<Vec<u8>>>) {
     }
 }
 
+/// Whether it is a poll.
+fn judge(code: Option<i32>, text: Vec<u8>, complaint: &str) -> Result<Vec<u8>, SourceError> {
+    let bad = |what: &str| Err(SourceError::BadAnswer(what.into()));
+    match (code, version(&text)) {
+        (Some(0), Some("1")) => Ok(text),
+        (Some(0), Some(_)) => bad("its script and this Phoniquiti are not from the same version"),
+        (Some(0), None) => bad("there is no poll in it"),
+        _ => Err(trouble(code, complaint)),
+    }
+}
+
+/// Whether the router took an order. Its script prints `ok` or
+/// `error: <sentence>`.
+fn taken(ended: Result<Ended, SourceError>) -> Result<(), NotDone> {
+    let unclear = || NotDone::Unclear("The router's answer did not arrive. The request may have got through.".into());
+    let Ended { code, text, complaint } = match ended {
+        Ok(ended) => ended,
+        // ssh did not even start.
+        Err(e @ SourceError::BadAnswer(_)) => return Err(NotDone::Refused(e.to_string())),
+        Err(_) => return Err(unclear()),
+    };
+    let text = String::from_utf8_lossy(&text);
+    if let Some(why) = text.lines().find_map(|l| l.strip_prefix("error:")) {
+        return Err(NotDone::Refused(sentence(why)));
+    }
+    // Whatever happened to the connection afterwards.
+    if text.lines().any(|l| l.trim_end() == "ok") {
+        return Ok(());
+    }
+    if code == Some(0) {
+        return Err(unclear());
+    }
+    let never_connected = ["connect to host", "resolve hostname", "kex_exchange"];
+    Err(match trouble(code, &complaint) {
+        SourceError::Timeout => unclear(),
+        SourceError::Unreachable if !never_connected.iter().any(|s| complaint.contains(s)) => unclear(),
+        e => NotDone::Refused(e.to_string()),
+    })
+}
+
+/// The router's own words, fit to be shown.
+fn sentence(raw: &str) -> String {
+    let marks = |c: char| matches!(c, '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let clean: String = raw.trim().chars().filter(|c| !c.is_control() && !marks(*c)).take(MAX_SENTENCE).collect();
+    if clean.trim().is_empty() {
+        return "The router refused without saying why.".into();
+    }
+    clean
+}
+
 /// ssh ends with 255 for its own troubles, and otherwise with the code of the
 /// router's script. What it wrote to stderr never goes into the error, which
 /// is shown to everybody at home.
-fn judge(code: Option<i32>, text: Vec<u8>, complaint: &str) -> Result<Vec<u8>, SourceError> {
+fn trouble(code: Option<i32>, complaint: &str) -> SourceError {
     let complaint = complaint.to_lowercase();
     let says = |any: &[&str]| any.iter().any(|s| complaint.contains(s));
-    let bad = |what: &str| Err(SourceError::BadAnswer(what.into()));
+    let bad = |what: &str| SourceError::BadAnswer(what.into());
     match code {
-        Some(0) => match version(&text) {
-            Some("1") => Ok(text),
-            Some(_) => bad("its script and this Phoniquiti are not from the same version"),
-            None => bad("there is no poll in it"),
-        },
         Some(255) | None => {
-            Err(if says(&["host key verification failed", "host identification has changed", "host key is known"]) {
+            if says(&["host key verification failed", "host identification has changed", "host key is known"]) {
                 SourceError::HostKeyChanged
             } else if says(&["no matching", "unable to negotiate"]) {
                 SourceError::BadAnswer("it offers no encryption that this machine accepts".into())
@@ -231,10 +333,10 @@ fn judge(code: Option<i32>, text: Vec<u8>, complaint: &str) -> Result<Vec<u8>, S
                 SourceError::Timeout
             } else {
                 SourceError::Unreachable
-            })
+            }
         }
         Some(_) if says(&["can't open", "not found", "no such file"]) => bad("its phoniquiti-gate script is missing"),
-        Some(2) if says(&["refused"]) => bad("its script refused the poll"),
+        Some(2) if says(&["refused"]) => bad("its script refused the request"),
         Some(_) => bad("its script failed"),
     }
 }
@@ -265,7 +367,8 @@ mod tests {
     #[test]
     fn the_arguments() {
         let link = RouterLink::with_control(&config("port = 2222\nuser = 'admin'\n"), Some("/run/p/ssh/x".into()));
-        let command = link.unwrap().ssh(&["--", "192.168.50.1", "poll"]);
+        let link = link.unwrap();
+        let command = link.line.request("poll");
         assert_eq!(command.as_std().get_program(), "ssh");
         let args = arguments(&command);
         let nowhere = if cfg!(windows) { "GlobalKnownHostsFile=NUL" } else { "GlobalKnownHostsFile=/dev/null" };
@@ -295,8 +398,19 @@ mod tests {
         expected.extend(["--", "192.168.50.1", "poll"]);
         assert_eq!(args, expected);
 
+        // An order differs from a poll in its last word only.
+        let m = "00:00:5E:00:53:10".parse().unwrap();
+        for (order, request) in [
+            (Order::Disconnect(m), "kick 00:00:5e:00:53:10"),
+            (Order::RebootSatellite(m), "reboot-satellite 00:00:5e:00:53:10"),
+            (Order::RebootRouter, "reboot-router"),
+        ] {
+            *expected.last_mut().unwrap() = request;
+            assert_eq!(arguments(&link.commander().line.request(&words(order))), expected);
+        }
+
         let alone = RouterLink::with_control(&config(""), None).unwrap();
-        assert!(!arguments(&alone.ssh(&[])).iter().any(|a| a.starts_with("Control")));
+        assert!(!arguments(&alone.line.ssh(&[])).iter().any(|a| a.starts_with("Control")));
     }
 
     #[test]
@@ -419,6 +533,14 @@ mod tests {
                 let block = [b'x'; 4096];
                 while std::io::stdout().write_all(&block).is_ok() {}
             }
+            Ok("order taken") => {
+                println!("\nok");
+                std::process::exit(0);
+            }
+            Ok("order refused") => {
+                println!("\nerror: the satellite did not take the request");
+                std::process::exit(1);
+            }
             Ok("hang") => std::thread::sleep(Duration::from_secs(30)),
             _ => {}
         }
@@ -443,6 +565,84 @@ mod tests {
         assert_eq!(ask(pretend("hang"), Duration::from_millis(500)).await, Err(SourceError::Timeout));
         assert!(started.elapsed() < Duration::from_secs(10));
         assert!(matches!(ask(Command::new("no-such-program-here"), long).await, Err(SourceError::BadAnswer(_))));
+    }
+
+    #[tokio::test]
+    async fn sending_an_order() {
+        let long = Duration::from_secs(20);
+        assert_eq!(taken(run(pretend("order taken"), long).await), Ok(()));
+        let refused = |why: &str| Err(NotDone::Refused(why.into()));
+        let answer = taken(run(pretend("order refused"), long).await);
+        assert_eq!(answer, refused("the satellite did not take the request"));
+        assert_eq!(taken(run(pretend("refuse"), long).await), refused(&SourceError::KeyRefused.to_string()));
+        // It may have got through before the time was up.
+        let late = taken(run(pretend("hang"), Duration::from_millis(500)).await);
+        assert!(matches!(late, Err(NotDone::Unclear(_))), "{late:?}");
+        let answer = taken(run(Command::new("no-such-program-here"), long).await);
+        assert!(matches!(answer, Err(NotDone::Refused(why)) if why.contains("could not be started")));
+    }
+
+    #[test]
+    fn answers_to_an_order() {
+        let answer = |code, text: &str, complaint: &str| {
+            taken(Ok(Ended { code: Some(code), text: text.into(), complaint: complaint.into() }))
+        };
+        assert_eq!(answer(0, "ok\n", "some warning"), Ok(()));
+        // The router was gone before it could say goodbye.
+        assert_eq!(answer(255, "ok\n", "Connection to 192.168.50.1 closed by remote host.\r\n"), Ok(()));
+
+        let why = |text: &str| match answer(1, text, "") {
+            Err(NotDone::Refused(why)) => why,
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(why("error: reboots are turned off on this router\n"), "reboots are turned off on this router");
+        assert_eq!(why("error: a\u{1b}[31mb\u{202e}c\u{7}\r\nok\n"), "a[31mbc");
+        assert_eq!(why(&format!("error: {}\n", "é".repeat(5000))).chars().count(), 200);
+        assert!(why("error: \u{7} \n").contains("without saying why"));
+
+        // Never connected, so nothing can have happened.
+        for complaint in [
+            "ssh: connect to host 192.168.50.1 port 22: Connection timed out\r\n",
+            "ssh: Could not resolve hostname orbi: Name or service not known\r\n",
+            "kex_exchange_identification: Connection closed by remote host\r\n",
+            "Host key verification failed.\r\n",
+            "root@192.168.50.1: Permission denied (publickey).\r\n",
+        ] {
+            assert!(matches!(answer(255, "", complaint), Err(NotDone::Refused(_))), "{complaint}");
+        }
+        assert!(matches!(answer(2, "", "refused\n"), Err(NotDone::Refused(_))));
+        assert!(matches!(answer(1, "", "SECRET"), Err(NotDone::Refused(why)) if !why.contains("SECRET")));
+        // Everything else may have.
+        for (code, text, complaint) in [
+            (0, "", ""),
+            (0, "okay\n", ""),
+            (255, "", "Timeout, server 192.168.50.1 not responding.\r\n"),
+            (255, "", "client_loop: send disconnect: Broken pipe\r\n"),
+            (255, "", ""),
+        ] {
+            assert!(matches!(answer(code, text, complaint), Err(NotDone::Unclear(_))), "{complaint}");
+        }
+    }
+
+    /// The router's script would refuse anything else, but it should never
+    /// have to.
+    #[test]
+    fn only_known_requests_can_be_formed() {
+        let is_mac = |s: &str| {
+            s.len() == 17
+                && s.bytes().enumerate().all(|(i, b)| match i % 3 {
+                    2 => b == b':',
+                    _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
+                })
+        };
+        for n in 0..=255u8 {
+            for bytes in [[n; 6], [n, 0, 0x0a, 0xff, !n, 0x20], [0x3b, 0x26, 0x24, n, 0x60, 0x7c]] {
+                let mac = crate::model::Mac(bytes);
+                assert!(words(Order::Disconnect(mac)).strip_prefix("kick ").is_some_and(is_mac));
+                assert!(words(Order::RebootSatellite(mac)).strip_prefix("reboot-satellite ").is_some_and(is_mac));
+            }
+        }
+        assert_eq!(words(Order::RebootRouter), "reboot-router");
     }
 
     /// With the real ssh, against somebody who hangs up at once.

@@ -1,10 +1,12 @@
 use anyhow::Context;
 use clap::Parser;
-use phoniquiti::control::{self, Commander, Controls};
+use phoniquiti::control::{Commander, Controls};
 use phoniquiti::speedtest::{self, SpeedTests};
 use phoniquiti::{api, config, demo, history::History, netguard, poll, router, store::Store, version::VERSION};
+use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
+use std::pin::Pin;
 use std::sync::Arc;
 use tokio::sync::watch;
 
@@ -55,7 +57,16 @@ async fn main() -> anyhow::Result<()> {
     let engine = poll::Engine::new(&cfg, aliases, store.clone() as Arc<dyn History>, args.demo);
     let (tx, rx) = watch::channel(Arc::new(engine.empty(now)));
     let speed = SpeedTests::start(cfg.speedtest.clone(), store.clone(), rx.clone(), args.demo);
-    let commander: Arc<dyn Commander> = Arc::new(control::Nobody);
+    let interval = cfg.router.poll_interval_s;
+    let (poller, commander): (Pin<Box<dyn Future<Output = ()> + Send>>, Arc<dyn Commander>) = if args.demo {
+        let source = demo::DemoSource::new(now);
+        let commander = Arc::new(source.commander());
+        (Box::pin(poll::run(source, engine, interval, tx)), commander)
+    } else {
+        let link = router::RouterLink::new(&cfg)?;
+        let commander = Arc::new(link.commander());
+        (Box::pin(poll::run(link, engine, interval, tx)), commander)
+    };
     let controls = Controls::start(cfg.controls, commander, store.clone(), rx.clone());
     let server = Arc::new(cfg.server.clone());
     let app = api::router(api::AppState { live: rx, store: store.clone(), server, speed, controls })?;
@@ -64,11 +75,8 @@ async fn main() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| format!("cannot listen on {addr}"))?;
     tracing::info!("Phoniquiti {VERSION} on http://{addr}{}", if args.demo { " (demo network)" } else { "" });
 
-    let interval = cfg.router.poll_interval_s;
-    if args.demo {
-        tokio::spawn(poll::run(demo::DemoSource::new(now), engine, interval, tx));
-    } else {
-        tokio::spawn(poll::run(router::RouterLink::new(&cfg)?, engine, interval, tx));
+    tokio::spawn(poller);
+    if !args.demo {
         let keep = cfg.history.keep_days;
         tokio::spawn(async move {
             loop {

@@ -8,6 +8,11 @@ use crate::model::*;
 pub const SLACK_S: i64 = 120;
 /// An open outage is saved at least this often.
 const SAVE_EVERY_S: i64 = 60;
+/// A satellite that was working for longer than this after a reboot was asked
+/// for did not go dark because of it.
+const REBOOT_S: i64 = 300;
+/// The same, if nobody was watching: the router alone can take this long.
+const UNWATCHED_REBOOT_S: i64 = 600;
 
 /// One poll's findings about a satellite. `None`: could not be checked.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -273,6 +278,11 @@ impl OutageBook {
                         self.stretch = Some((start.max(end.unwrap_or(start)), o.dark_s));
                     }
                     _ => {
+                        // Counted back from when it was last seen working, not
+                        // from now: a reboot of the router hides the satellite
+                        // for minutes. Up to `at`, by this machine's clock: a
+                        // button pressed later was the answer to the outage.
+                        let since = self.last_light.map_or(at - UNWATCHED_REBOOT_S, |t| t - REBOOT_S);
                         *last = Some(Outage {
                             id: 0,
                             satellite: self.satellite,
@@ -281,7 +291,7 @@ impl OutageBook {
                             ended_at: None,
                             aftershocks: 0,
                             dark_s: 0,
-                            requested: false,
+                            requested: asked_for(history, &self.satellite, end, since, at.min(start + SLACK_S)),
                         });
                         self.stretch = Some((start, 0));
                         self.rough_start = state == SatState::Down && exact.is_none();
@@ -377,6 +387,7 @@ impl OutageBook {
                     o.dark_s += back - lost;
                 }
                 last => {
+                    let end = last.as_ref().and_then(|o| o.ended_at);
                     *last = Some(Outage {
                         id: 0,
                         satellite: self.satellite,
@@ -385,7 +396,7 @@ impl OutageBook {
                         ended_at: Some(back),
                         aftershocks: 0,
                         dark_s: back - lost,
-                        requested: false,
+                        requested: asked_for(history, &self.satellite, end, lost - REBOOT_S, lost),
                     });
                 }
             }
@@ -433,9 +444,189 @@ impl OutageBook {
     }
 }
 
+/// Whether the owner asked for the reboot that caused an outage: one within
+/// `from..=to`, and after `last_end`, because a reboot causes only one.
+fn asked_for(history: &dyn History, satellite: &Mac, last_end: Option<Ts>, from: Ts, to: Ts) -> bool {
+    let from = last_end.map_or(from, |end| from.max(end));
+    history.reboot_requested(satellite, from, to).unwrap_or_else(|e| {
+        tracing::warn!("could not read the actions: {e:#}");
+        false
+    })
+}
+
 /// When the link was lost that is still missing, unless the log's line about
 /// it is about something else. Never later than it was seen to be missing,
 /// however far the router's clock is ahead.
 fn still_lost(log: &[Drop], floor: Ts, seen_at: Ts) -> Option<Ts> {
     log.last().filter(|d| d.1.is_none() && d.0 > floor && d.0 <= seen_at + SLACK_S).map(|d| d.0.min(seen_at))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::Store;
+
+    const T: Ts = 1_768_440_000;
+    const UPSTAIRS: Mac = Mac([0, 0, 0x5e, 0, 0x53, 0x10]);
+    const GARAGE: Mac = Mac([0, 0, 0x5e, 0, 0x53, 0x90]);
+
+    /// Upstairs and its outages, polled every ten seconds from T on.
+    struct World {
+        store: Store,
+        book: OutageBook,
+        now: Ts,
+        log: Vec<Drop>,
+    }
+
+    impl World {
+        fn new() -> Self {
+            let store = Store::open(std::path::Path::new(":memory:")).unwrap();
+            let book = OutageBook::load(UPSTAIRS, &store);
+            Self { store, book, now: T - 10, log: vec![] }
+        }
+        fn restart(&mut self) {
+            self.book = OutageBook::load(UPSTAIRS, &self.store);
+        }
+        /// Polls that all see this, the last one at `T + to`.
+        fn sees(&mut self, state: SatState, to: i64) {
+            let mut at = Some(self.now + 10);
+            while self.now < T + to {
+                self.now += 10;
+                self.book.follow(self.now, state, at.take(), &self.log, &self.store);
+                self.book.consult(self.now, &self.log, &self.store);
+            }
+        }
+        fn asked(&self, at: i64, kind: ActionKind, mac: Option<Mac>, outcome: ActionOutcome) {
+            let action = Action {
+                id: 0,
+                at: T + at,
+                kind,
+                mac,
+                name: "x".into(),
+                outcome,
+                detail: None,
+                finished_at: None,
+                walk_saved: false,
+            };
+            self.store.save_action(&action).unwrap();
+        }
+        fn reboot(&self, at: i64) {
+            self.asked(at, ActionKind::RebootSatellite, Some(UPSTAIRS), ActionOutcome::Sent);
+        }
+        fn reboot_router(&self, at: i64) {
+            self.asked(at, ActionKind::RebootRouter, None, ActionOutcome::Sent);
+        }
+        /// Oldest first: when each began, and whether the owner caused it.
+        fn outages(&self) -> Vec<(i64, bool)> {
+            self.store.outages(0).unwrap().iter().rev().map(|o| (o.started_at - T, o.requested)).collect()
+        }
+    }
+    use SatState::*;
+
+    #[test]
+    fn a_reboot_that_was_asked_for_marks_its_outage() {
+        for go_dark_after in [0, 30, 170, 290] {
+            let mut w = World::new();
+            w.sees(Up, 100);
+            w.reboot(101);
+            w.sees(Up, 100 + go_dark_after);
+            w.sees(Down, 400 + go_dark_after);
+            w.sees(Up, 1000);
+            assert_eq!(w.outages(), [(110 + go_dark_after, true)]);
+        }
+    }
+
+    #[test]
+    fn what_was_going_on_already_was_not_asked_for() {
+        // The usual case: it hangs, the owner reboots it, it drops and returns.
+        let mut w = World::new();
+        w.sees(Up, 100);
+        w.sees(Hung, 200);
+        w.reboot(205);
+        w.sees(Down, 300);
+        w.sees(Up, 1000);
+        assert_eq!(w.outages(), [(110, false)]);
+
+        // Pressed between the two polls that it takes to be sure.
+        let mut w = World::new();
+        w.sees(Up, 100);
+        w.now += 10;
+        w.reboot(115);
+        w.now += 10;
+        w.book.follow(w.now, Down, Some(T + 110), &[], &w.store);
+        assert_eq!(w.outages(), [(110, false)]);
+
+        // Phoniquiti restarts after the button was pressed, and only the
+        // router's log knows that the link had been lost long before.
+        let mut w = World::new();
+        w.log = vec![(T - 400, None)];
+        w.reboot(-100);
+        w.sees(Down, 100);
+        assert_eq!(w.outages(), [(-400, false)]);
+    }
+
+    #[test]
+    fn only_a_reboot_that_can_have_caused_it_counts() {
+        let outage = |asked: &dyn Fn(&World)| {
+            let mut w = World::new();
+            w.sees(Up, 1000);
+            asked(&w);
+            w.sees(Down, 1100);
+            w.outages()[0].1
+        };
+        assert!(outage(&|w| w.reboot(1001)));
+        assert!(outage(&|w| w.reboot_router(1001)));
+        assert!(!outage(&|w| w.asked(1001, ActionKind::RebootSatellite, Some(UPSTAIRS), ActionOutcome::Failed)));
+        assert!(!outage(&|w| w.asked(1001, ActionKind::RebootSatellite, Some(GARAGE), ActionOutcome::Sent)));
+        assert!(!outage(&|w| w.asked(1001, ActionKind::Disconnect, Some(UPSTAIRS), ActionOutcome::Done)));
+        // It went on working for too long after that one.
+        assert!(!outage(&|w| w.reboot(690)));
+    }
+
+    #[test]
+    fn one_reboot_causes_one_outage() {
+        let mut w = World::new();
+        w.sees(Up, 100);
+        w.reboot(101);
+        w.sees(Down, 200);
+        w.sees(Up, 340);
+        w.sees(Down, 400);
+        assert_eq!(w.outages(), [(110, true), (350, false)]);
+    }
+
+    /// The satellite cannot be seen until the router is back, and then it is
+    /// not there yet.
+    #[test]
+    fn a_reboot_of_the_router_takes_its_satellites_down() {
+        let mut w = World::new();
+        w.sees(Up, 100);
+        w.reboot_router(101);
+        w.sees(Up, 110);
+        w.book.pause();
+        w.now = T + 490;
+        w.sees(Down, 540);
+        w.sees(Up, 1000);
+        assert_eq!(w.outages(), [(500, true)]);
+
+        // Phoniquiti restarted in the meantime.
+        let mut w = World::new();
+        w.sees(Up, 100);
+        w.reboot_router(101);
+        w.restart();
+        w.now = T + 490;
+        w.sees(Down, 540);
+        assert_eq!(w.outages(), [(500, true)]);
+    }
+
+    #[test]
+    fn drops_that_only_the_routers_log_knows() {
+        for (pressed, requested) in [(90, true), (105, false), (-250, false)] {
+            let mut w = World::new();
+            w.reboot(pressed);
+            w.now = T + 990;
+            w.log = vec![(T + 100, Some(T + 180))];
+            w.sees(Up, 1000);
+            assert_eq!(w.outages(), [(100, requested)], "{pressed}");
+        }
+    }
 }
