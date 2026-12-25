@@ -99,8 +99,9 @@ A single small service runs on a Raspberry Pi (or any Linux box on the
 LAN), polls the router over SSH every few seconds, keeps history in a
 local SQLite database, and serves the dashboard on your LAN and, if you
 use it, your tailnet. Nothing is exposed to the public internet, nothing
-phones home. The one thing it does out there is knock on 1.1.1.1 and
-8.8.8.8 to see whether the internet answers, and you can turn that off.
+phones home. It does two things out there: it knocks on 1.1.1.1 and
+8.8.8.8 to see whether the internet answers, and it measures your line with
+Cloudflare's public speed test. You can turn both off.
 Every personal detail — addresses, device names, your topology — lives
 in your config files, never in the code.
 
