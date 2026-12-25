@@ -1,0 +1,10 @@
+# The dashboard may not use the internet, so it asks for a speed test by
+# writing this file. That starts phoniquiti-speed.service.
+[Unit]
+Description=Requests from Phoniquiti for an internet speed test
+
+[Path]
+PathChanged=/run/phoniquiti/speed.ask
+
+[Install]
+WantedBy=paths.target

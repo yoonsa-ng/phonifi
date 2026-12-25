@@ -46,6 +46,8 @@ the memo.
   surprise
 - **Internet health** — a check every few seconds, a strip of the day in green
   and red, and a verdict: the router, the cable to the modem, or your provider
+- **Internet speed test** — download, upload and answer time, twice a day or
+  when you press the button, as a chart, so you see what you really get
 - **Alerts** — a satellite or the internet that went out, a router that got too
   hot, a device nobody has seen before: one list, newest first, with a count of
   what came since you last looked
@@ -65,6 +67,8 @@ the memo.
   channel
 - **Wi-Fi crowding** — how busy each channel is, how much of that is the
   router itself, and how many other networks it hears
+- **Networks around you** — every Wi-Fi network in reach, drawn on the channels
+  it takes, and which channel would be the quietest for you
 - **Ports** — every jack with its speed, its traffic and who is plugged in, now
   and in the last days; a tired cable that links at 100 Mbit/s stands out
 - **Outage log** — every satellite drop and every internet outage timestamped;

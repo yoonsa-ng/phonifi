@@ -95,6 +95,7 @@ fn app_state(live: watch::Receiver<Arc<Snapshot>>, store: Arc<Store>, server: Se
         controls,
         internet,
         extras: Extras::new(Default::default(), Path::new(""), true),
+        probes: Default::default(),
     }
 }
 
@@ -546,6 +547,9 @@ async fn the_page_and_its_files() {
         ("/router.js".into(), JS),
         ("/timeline.js".into(), JS),
         ("/wifi.js".into(), JS),
+        ("/linespeed.js".into(), JS),
+        ("/neighbours.js".into(), JS),
+        ("/probes.css".into(), CSS),
     ];
     for panel in ["chart", "header", "topology", "rail", "backhaul", "clients", "outages", "controls", "extras"] {
         files.extend([(format!("/{panel}.js"), JS), (format!("/{panel}.css"), CSS)]);

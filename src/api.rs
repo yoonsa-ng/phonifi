@@ -11,9 +11,12 @@ use crate::extras::{self, Extras};
 use crate::history::History;
 use crate::identify::put_label;
 use crate::internet::{self, InternetWatch};
+use crate::linespeed;
 use crate::model::*;
+use crate::neighbours;
 use crate::netguard::{is_proxy_header, Guard};
 use crate::parse::text;
+use crate::probe::Probes;
 use crate::score;
 use crate::speedtest::{self, SpeedTests};
 use crate::store::Store;
@@ -55,6 +58,7 @@ pub struct AppState {
     pub internet: Arc<InternetWatch>,
     pub controls: Arc<Controls>,
     pub extras: Arc<Extras>,
+    pub probes: Probes,
 }
 
 /// Needs `into_make_service_with_connect_info::<SocketAddr>()`: a request
@@ -75,6 +79,8 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         .merge(stats::routes())
         .merge(speedtest::routes())
         .merge(internet::routes())
+        .merge(linespeed::routes())
+        .merge(neighbours::routes())
         .merge(control::routes())
         .merge(score::routes())
         .merge(extras::routes())
@@ -106,6 +112,9 @@ fn web_page() -> Router<AppState> {
         "/device.js", JS, "device.js";
         "/pages.css", CSS, "pages.css";
         "/internet.js", JS, "internet.js";
+        "/linespeed.js", JS, "linespeed.js";
+        "/neighbours.js", JS, "neighbours.js";
+        "/probes.css", CSS, "probes.css";
         "/router.js", JS, "router.js";
         "/timeline.js", JS, "timeline.js";
         "/wifi.js", JS, "wifi.js";

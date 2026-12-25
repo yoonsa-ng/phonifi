@@ -329,6 +329,7 @@ async fn the_answer_is_as_documented() {
         controls,
         internet,
         extras: Extras::new(Default::default(), Path::new(""), true),
+        probes: Default::default(),
     })
     .unwrap();
     let ask = || async {

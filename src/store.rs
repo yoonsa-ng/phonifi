@@ -19,6 +19,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0003_labels.sql"),
     include_str!("../migrations/0004_internet_router_devices.sql"),
     include_str!("../migrations/0005_people_and_ports.sql"),
+    include_str!("../migrations/0006_internet_speed.sql"),
 ];
 
 /// Devices first seen this soon after the first ones are known, not new.
@@ -424,6 +425,40 @@ impl Store {
         Ok(out)
     }
 
+    /// Returns the new row's id.
+    pub fn add_internet_speed(&self, t: &InternetSpeed) -> anyhow::Result<i64> {
+        let conn = self.conn();
+        let bytes = t.bytes.map(|n| i64::try_from(n).unwrap_or(i64::MAX));
+        conn.execute(
+            "INSERT INTO internet_speeds (at, down_mbps, up_mbps, ms, bytes, skipped, requested)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![t.at, t.down_mbps, t.up_mbps, t.ms, bytes, t.skipped, t.requested],
+        )?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Runs and skipped runs with `from <= at`, oldest first.
+    pub fn internet_speeds(&self, from: Ts) -> anyhow::Result<Vec<InternetSpeed>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached(
+            "SELECT id, at, down_mbps, up_mbps, ms, bytes, skipped, requested FROM internet_speeds
+             WHERE at >= ?1 ORDER BY at, id",
+        )?;
+        let rows = q.query_map([from], |r| {
+            Ok(InternetSpeed {
+                id: r.get(0)?,
+                at: r.get(1)?,
+                down_mbps: r.get(2)?,
+                up_mbps: r.get(3)?,
+                ms: r.get(4)?,
+                bytes: r.get::<_, Option<i64>>(5)?.and_then(|n| u64::try_from(n).ok()),
+                skipped: r.get(6)?,
+                requested: r.get(7)?,
+            })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// `id == 0` inserts and returns the new id; otherwise that row's outcome
     /// is brought up to date.
     pub fn save_action(&self, a: &Action) -> anyhow::Result<i64> {
@@ -777,10 +812,12 @@ impl History for Store {
                 &[&cut, s],
             )?;
         }
-        self.delete_all(
-            "DELETE FROM speed_tests WHERE id IN (SELECT id FROM speed_tests WHERE at < ?2 LIMIT ?1)",
-            &[&cut],
-        )?;
+        for table in ["speed_tests", "internet_speeds"] {
+            self.delete_all(
+                &format!("DELETE FROM {table} WHERE id IN (SELECT id FROM {table} WHERE at < ?2 LIMIT ?1)"),
+                &[&cut],
+            )?;
+        }
         for table in ["internet_minutes", "router_minutes"] {
             self.delete_all(
                 &format!("DELETE FROM {table} WHERE ts IN (SELECT ts FROM {table} WHERE ts < ?2 LIMIT ?1)"),
@@ -1000,6 +1037,37 @@ mod tests {
         assert_eq!(s.speed_tests(0).unwrap(), [SpeedTest { id: b, ..skipped }, SpeedTest { id: a, ..done.clone() }]);
         s.prune(1500 + 86_400, 1).unwrap();
         assert_eq!(s.speed_tests(0).unwrap(), [SpeedTest { id: a, ..done }]);
+    }
+
+    #[test]
+    fn internet_speeds_come_back_as_saved() {
+        let s = Store::open(Path::new(":memory:")).unwrap();
+        let done = InternetSpeed {
+            id: 0,
+            at: 2000,
+            down_mbps: Some(912.5),
+            up_mbps: Some(41.5),
+            ms: Some(6.5),
+            bytes: Some(1_234_567_890),
+            skipped: None,
+            requested: true,
+        };
+        let skipped = InternetSpeed {
+            at: 1000,
+            down_mbps: None,
+            up_mbps: None,
+            ms: None,
+            bytes: None,
+            skipped: Some("The internet was out.".into()),
+            requested: false,
+            ..done.clone()
+        };
+        let a = s.add_internet_speed(&done).unwrap();
+        let b = s.add_internet_speed(&skipped).unwrap();
+        let done = InternetSpeed { id: a, ..done };
+        assert_eq!(s.internet_speeds(0).unwrap(), [InternetSpeed { id: b, ..skipped }, done.clone()]);
+        s.prune(1500 + 86_400, 1).unwrap();
+        assert_eq!(s.internet_speeds(0).unwrap(), [done]);
     }
 
     #[test]

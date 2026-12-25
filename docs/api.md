@@ -213,6 +213,47 @@ and `unwatched`: the times without data for the `internet`, the `router`, the
 `[speedtest]` in the settings; then the rest is null, false or empty.
 `next_at` is null if only the button starts a test.
 
+### `GET /api/internet-speed?hours=24`
+`hours` is 1 to 720.
+
+```json
+{"enabled": true, "running": false, "every_hours": 12, "seconds": 5,
+ "wired_limit_mbps": 940, "next_at": 1768443600, "tests": [
+  {"id": 7, "at": 1768400400, "down_mbps": 858.4, "up_mbps": 93.5, "ms": 5.7,
+   "bytes": 595000000, "skipped": null, "requested": false}]}
+```
+
+`tests` is oldest first. One without a result has the reason in `skipped`, and
+the numbers are null; the schedule then tries again within the hour. `bytes` is
+what the test itself used, both ways. `seconds` is for each way. `enabled` is
+false without `[internet_speed]` in the settings; then the rest is null, false
+or empty. `next_at` is null if only the button starts a test.
+
+### `GET /api/neighbours`
+The last scan of the Wi-Fi networks around the computer Phoniquiti runs on.
+
+```json
+{"enabled": true, "running": false, "every_minutes": 60, "next_at": 1768443600,
+ "at": 1768440000, "skipped": null, "on": "Example Home",
+ "networks": [
+  {"bssid": "02:00:5e:00:53:60", "name": "Fern Street 4", "own": false,
+   "band": "2.4", "channel": 1, "mhz": 2412, "width_mhz": 40, "middle_mhz": 2422,
+   "signal_dbm": -58, "security": "WPA2", "stations": 3, "busy_pct": 23}],
+ "advice": {"present": 11, "best": 1, "text": "On 2.4 GHz, channel 1 would be ..."}}
+```
+
+The loudest comes first. `name` is null for a network that hides it. `band` is
+`2.4`, `5` or `6`, `channel` the main one; the network covers `width_mhz` around
+`middle_mhz`. `security` is made of words for the owner. `stations` and
+`busy_pct` are what the network says of itself, or null. `own`: it has the name
+of the network that this computer is on (`on`), or comes from one of the
+owner's boxes. `advice` is about 2.4 GHz only, and null if nothing was heard
+there; `present` is the router's channel, or null.
+
+`skipped` is `{"at": ..., "why": "a sentence"}` if the last try gave nothing;
+the networks are then from the scan before. Nothing of this is saved in the
+history. `enabled` is false without `[neighbours]` in the settings.
+
 ### `GET /api/score`
 ```json
 {"score": 88, "deductions": [
@@ -271,6 +312,11 @@ for a device never seen. Names are cut at 64 characters.
 ### `POST /api/speedtest`
 Body `{}`. Starts a test now. `202 {"ok": true}`; the result appears in the
 list. `409` if one is running, or cannot run now, with the reason.
+
+### `POST /api/internet-speed`, `/api/neighbours`
+Body `{}`. The same for a test of the internet's speed and for a scan. The test
+of the satellite link and that of the internet never run at once: the second is
+a `409`.
 
 ### `POST /api/actions/disconnect`, `/reboot-satellite`, `/reboot-router`
 Body `{"mac": "...", "confirm": true}`. Without `confirm`, or with a `mac` for

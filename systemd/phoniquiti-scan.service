@@ -1,0 +1,48 @@
+[Unit]
+Description=Phoniquiti's helper: one Wi-Fi scan
+# Without a request it was only the folder that came or went.
+ConditionPathExists=/run/phoniquiti/scan.ask
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/phoniquiti probe neighbours
+# As in phoniquiti-speed.service.
+DynamicUser=true
+StandardInput=file:/run/phoniquiti/scan.ask
+StandardOutput=truncate:/run/phoniquiti-scan.json
+StandardError=journal
+TimeoutStartSec=60
+
+InaccessiblePaths=-/etc/phoniquiti -/var/lib/phoniquiti -/run/dbus
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+
+# A scan needs this one right, over the network cards. In return it can speak
+# to nobody but the kernel: no internet, no home network, no other service. (iw
+# looks up the number of the card through an AF_UNIX socket, nothing more.)
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+IPAddressDeny=any
+RestrictAddressFamilies=AF_NETLINK AF_UNIX
+
+NoNewPrivileges=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectProc=invisible
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+MemoryMax=64M
+TasksMax=16

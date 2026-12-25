@@ -53,6 +53,7 @@ fn net(speedtest: Option<SpeedtestConfig>) -> Net {
         controls,
         internet,
         extras: Extras::new(Default::default(), Path::new(""), true),
+        probes: Default::default(),
     })
     .unwrap();
     Net { app, store, live }

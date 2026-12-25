@@ -71,7 +71,8 @@ sudo install -g phoniquiti -m 640 examples/aliases.example.json /etc/phoniquiti/
 
 Edit `/etc/phoniquiti/config.toml`; every setting is explained in it. Set at
 least the router's address and the `[canary]`, a wired device behind the
-satellite that is always on. Remove `[speedtest]` if you don't want it. Make
+satellite that is always on. Remove `[speedtest]`, `[internet_speed]` and
+`[neighbours]` if you don't want them; section 5 says what they need. Make
 `aliases.json` a plain `{}` and name your devices on the page, or list the
 names you already have there. A name typed on the page counts more.
 
@@ -92,6 +93,24 @@ fails.
 
 **Speed test.** Install `iperf3` on this machine, and run `iperf3 --server` on
 a wired device behind the satellite. Name that device under `[speedtest]`.
+
+**Internet speed and the networks around you.** Phoniquiti's own service may
+not use the internet, and may not give orders to a Wi-Fi card. Two small helpers
+do that, each in a cage of its own: they cannot see the router's key, the
+settings or the history. The first may use the internet but nothing at home, the
+second only the Wi-Fi card. They run only when Phoniquiti asks.
+
+```sh
+sudo apt install curl iw
+sudo install -m 644 systemd/phoniquiti-speed.* systemd/phoniquiti-scan.* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now phoniquiti-speed.path phoniquiti-scan.path
+```
+
+Then add `[internet_speed]`, `[neighbours]` or both to the settings, as in the
+example. A speed test at 1 Gbit/s uses about 600 MB each way. If a result does
+not come, `journalctl -u phoniquiti-speed -u phoniquiti-scan` says why. They need
+systemd 248 or newer; `scripts/deploy-pi.sh` installs them by itself.
 
 **Over a VPN.** Add the VPN's range to `allow_ranges` under `[server]`, for
 Tailscale `"100.64.0.0/10"`, and allow it in the service too:

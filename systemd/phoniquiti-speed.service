@@ -1,0 +1,50 @@
+[Unit]
+Description=Phoniquiti's helper: one internet speed test
+# Without a request it was only the folder that came or went.
+ConditionPathExists=/run/phoniquiti/speed.ask
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/phoniquiti probe internet-speed
+# Whoever this is, it is not the dashboard's user, and exists only during the
+# test. systemd opens both files for it: it can write nowhere else, and cannot
+# choose another file.
+DynamicUser=true
+StandardInput=file:/run/phoniquiti/speed.ask
+StandardOutput=truncate:/run/phoniquiti-speed.json
+StandardError=journal
+TimeoutStartSec=90
+
+# The router's key, the settings and the history are none of its business.
+InaccessiblePaths=-/etc/phoniquiti -/var/lib/phoniquiti
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+
+# The internet, but nothing at home: not the router, not the devices, not the
+# dashboard. If the name server is at home, a public one is asked instead.
+IPAddressDeny=localhost link-local multicast 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 100.64.0.0/10 fc00::/7
+RestrictAddressFamilies=AF_INET
+
+NoNewPrivileges=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+ProtectClock=true
+ProtectControlGroups=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+ProtectProc=invisible
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+MemoryMax=300M
+TasksMax=64

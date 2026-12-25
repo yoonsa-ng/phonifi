@@ -76,7 +76,10 @@ export function frame(c, d, x, width, height, values, times, words) {
 /** The middle of the time that a point covers. */
 export const middle = (d, p) => p.ts + d.step / 2;
 
-/** A line of averages in a band from lowest to highest. It breaks where data is missing. */
+/**
+ * A line of averages in a band from lowest to highest. It breaks where data is
+ * missing: after `d.joins` seconds, if the points are not one `d.step` apart.
+ */
 export function trace(c, d, x, field, series) {
   const pieces = [];
   let before = null;
@@ -85,7 +88,7 @@ export function trace(c, d, x, field, series) {
       before = null;
       continue;
     }
-    if (!before || p.ts - before.ts > d.step * 1.5) pieces.push([]);
+    if (!before || p.ts - before.ts > (d.joins ?? d.step * 1.5)) pieces.push([]);
     pieces[pieces.length - 1].push(p);
     before = p;
   }
@@ -304,8 +307,14 @@ export function rangeButtons(ranges, choose) {
  * A span has { kind, from, to, text }. `outside`: the buttons for the time are
  * somewhere else and call `show(range)`; then `tableButton` needs a place too.
  * `onData` gets what was loaded.
+ *
+ * Single measurements instead of averages: `dots: true` puts a dot at each
+ * and gives each its own row in the table. With them, `load` also gives
+ * `joins`, see `trace`. A point's `note` says why it has no numbers. `limit`
+ * is { value, text }, a line across the first chart. An `extra` with `last`
+ * stands behind the other columns.
  */
-export function historyPart({ page, label, specs, load, empty, ranges = RANGES, spanHead = "", extra = [], above = null, onTime = null, outside = false, onData = null }) {
+export function historyPart({ page, label, specs, load, empty, ranges = RANGES, spanHead = "", extra = [], above = null, onTime = null, outside = false, onData = null, dots = false }) {
   const charts = specs.map((s) => chart(s.title, s.unit));
   const legends = charts.map((c) => {
     const legend = el("div", "legend");
@@ -313,7 +322,8 @@ export function historyPart({ page, label, specs, load, empty, ranges = RANGES, 
     return legend;
   });
   const box = el("div", "charts", ...charts.map((c) => c.element));
-  const table = tableOf(label, [...extra, ...specs.flatMap((s) => s.series)], spanHead);
+  const columns = [...extra.filter((s) => !s.last), ...specs.flatMap((s) => s.series), ...extra.filter((s) => s.last)];
+  const table = tableOf(label, columns, spanHead, dots);
   const problem = el("p", "problem soft");
   let range = ranges[0];
   let d = null;
@@ -331,7 +341,7 @@ export function historyPart({ page, label, specs, load, empty, ranges = RANGES, 
       rows.push([`line ${s.look}`, s.words(v.avg), low === high ? text : `${text}, ${low} to ${high}`]);
       marks.push({ chart: charts[i], look: s.look, y: charts[i].y(v.avg) });
     }));
-    if (!rows.length) rows.push(["shade unknown", "No data", ""]);
+    if (!rows.length) rows.push(["shade unknown", p.note ? "No result." : "No data", p.note || ""]);
     return { rows, marks };
   }, onTime);
 
@@ -351,8 +361,21 @@ export function historyPart({ page, label, specs, load, empty, ranges = RANGES, 
       const [from, to] = spec.range(low, high);
       const height = (spec.height || 200) - (width < 560 ? 30 : 0);
       frame(c, d, x, width, height, valueTicks(from, to, height > 180 ? 5 : 4), times, spec.words);
-      for (const s of spec.series) trace(c, d, x, s.field, s.look);
       const items = spec.series.length > 1 ? spec.series.map((s) => [`line ${s.look}`, s.label]) : [];
+      if (d.limit && !i && d.limit.value <= to) {
+        const y = c.y(d.limit.value);
+        c.data.append(svg("line", { class: "limit", x1: LEFT, x2: width - RIGHT, y1: y, y2: y }));
+        items.push(["limit", d.limit.text]);
+      }
+      for (const s of spec.series) trace(c, d, x, s.field, s.look);
+      // Closer together, the dots would only be a thicker line.
+      if (dots && d.points.length < width / 16) {
+        for (const s of spec.series) {
+          for (const p of d.points.filter((q) => q[s.field])) {
+            c.data.append(svg("circle", { class: s.look, cx: x(middle(d, p)), cy: c.y(p[s.field].avg), r: 4 }));
+          }
+        }
+      }
       if (all.some((v) => v.max > v.min)) items.push([`band ${spec.series.length > 1 ? "" : spec.series[0].look}`, "Lowest to highest"]);
       if (!explained) {
         explained = true;
@@ -416,12 +439,12 @@ export function historyPart({ page, label, specs, load, empty, ranges = RANGES, 
 }
 
 /** The same numbers as a table, newest first. */
-function tableOf(label, series, spanHead) {
+function tableOf(label, series, spanHead, dots) {
   const heads = ["Time", ...series.map((s) => s.head || s.label), ...(spanHead ? [spanHead] : [])];
   const headings = heads.map((text) => el("th", "", text));
   headings.forEach((th) => (th.scope = "col"));
   const rows = el("tbody");
-  const caption = el("p", "soft", "Averages, with the lowest and highest below them.");
+  const caption = el("p", "soft", dots ? "One line for each test." : "Averages, with the lowest and highest below them.");
   const box = el("div", "scroll", el("table", "numbers", el("thead", "", el("tr", "", ...headings)), rows));
   box.tabIndex = 0;
   box.setAttribute("role", "region");
@@ -438,16 +461,21 @@ function tableOf(label, series, spanHead) {
     box.hidden = caption.hidden = !d || !d.points.length;
     if (box.hidden) return;
     const lines = [];
-    for (let ts = startOf(d.points[0].ts, row); ts < d.to; ts = nextStart(ts, row)) {
+    const line = (cells) => {
+      const tr = el("tr", "", ...cells.map(([text, small], i) => el(i ? "td" : "th", "", text, el("small", "soft", small))));
+      tr.children[0].scope = "row";
+      lines.unshift(tr);
+    };
+    for (const p of dots ? d.points : []) {
+      line([[fmt.time(p.ts), fmt.day(p.ts)], ...series.map((s) => cell([p], s)), ...(spanHead ? [[p.note || "–", ""]] : [])]);
+    }
+    for (let ts = startOf(d.points[0].ts, row); !dots && ts < d.to; ts = nextStart(ts, row)) {
       const end = nextStart(ts, row);
       const points = d.points.filter((p) => p.ts >= ts && p.ts < end);
       const lasted = d.spans.filter((s) => s.from < end && s.to > ts)
         .map((s) => `${s.text} (${fmt.duration(Math.min(s.to, end) - Math.max(s.from, ts))})`);
       const time = row >= 24 ? [fmt.day(ts), ""] : [fmt.time(ts), fmt.day(ts)];
-      const cells = [time, ...series.map((s) => cell(points, s)), ...(spanHead ? [[lasted.join(", ") || "–", ""]] : [])];
-      const tr = el("tr", "", ...cells.map(([text, small], i) => el(i ? "td" : "th", "", text, el("small", "soft", small))));
-      tr.children[0].scope = "row";
-      lines.unshift(tr);
+      line([time, ...series.map((s) => cell(points, s)), ...(spanHead ? [[lasted.join(", ") || "–", ""]] : [])]);
     }
     const at = box.scrollTop;
     rows.replaceChildren(...lines);

@@ -9,7 +9,9 @@ import { mountBackhaul } from "./backhaul.js";
 import { mountAbsent, mountClients } from "./clients.js";
 import { mountDevice } from "./device.js";
 import { mountInternet } from "./internet.js";
+import { mountLineSpeed } from "./linespeed.js";
 import { mountWifi } from "./wifi.js";
+import { mountNeighbours } from "./neighbours.js";
 import { mountRouter } from "./router.js";
 import { mountTimeline } from "./timeline.js";
 import { mountOutages } from "./outages.js";
@@ -50,11 +52,18 @@ document.getElementById("device").after(document.getElementById("device-events")
 mount(mountInternet,
   panel("internet-now", "Internet", { wide: true, page: "internet" }),
   panel("internet-time", "Response time", { wide: true, page: "internet" }),
-  panel("internet-speed", "Speed", { wide: true, page: "internet" }),
+  panel("internet-speed", "Traffic", { wide: true, page: "internet" }),
   panel("internet-log", "Outages of the internet", { wide: true, page: "internet" }));
+// How fast it is belongs to how it is now.
+const test = panel("internet-test", "Speed test", { wide: true, page: "internet" });
+mount(mountLineSpeed, test);
+document.getElementById("internet-now").after(test.section);
 mount(mountWifi,
   panel("wifi-now", "How busy the air is", { wide: true, page: "wifi" }),
   panel("wifi-past", "How busy it was", { wide: true, page: "wifi" }));
+const around = panel("neighbours", "Networks around you", { wide: true, page: "wifi" });
+mount(mountNeighbours, around);
+document.getElementById("wifi-now").after(around.section);
 mount(mountRouter,
   panel("router-ports", "Ports", { wide: true, page: "router" }),
   panel("router-before", "What was on each port", { wide: true, page: "router" }),

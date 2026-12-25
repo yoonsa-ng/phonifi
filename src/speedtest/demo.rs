@@ -86,7 +86,7 @@ fn pick(seed: Ts, salt: u64) -> u64 {
 }
 
 /// 0 to 1.
-fn chance(seed: Ts, salt: u64) -> f64 {
+pub(crate) fn chance(seed: Ts, salt: u64) -> f64 {
     (pick(seed, salt) >> 11) as f64 / (1u64 << 53) as f64
 }
 

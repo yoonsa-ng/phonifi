@@ -53,6 +53,34 @@ skip_while_in_use = []
 check = ["1.1.1.1:443", "8.8.8.8:443"]
 every_s = 10
 
+# Measures how fast your internet is, with Cloudflare's public speed test.
+# A test fills the line for `seconds` down and then up. That uses a lot of data:
+# at 1 Gbit/s about 600 MB each way, so twice a day about 75 GB a month. Leave
+# the section out if your provider counts your data. It needs a helper beside
+# the service and curl on this machine, see docs/setup.md.
+[internet_speed]
+# 0: only when somebody presses the button.
+every_hours = 12
+# Each way, 3 to 15.
+seconds = 5
+# This machine's own cable. A 1 Gbit/s port carries about 940 Mbit/s, even if
+# the internet is faster.
+wired_limit_mbps = 940
+# As under [speedtest].
+skip_while_in_use = []
+
+# Listens for the Wi-Fi networks around you with this machine's own Wi-Fi, to
+# show which channels are full. The machine should be on your Wi-Fi (it may use
+# a cable as well): that is how Phoniquiti knows which networks are yours. While
+# it listens, for about 8 seconds, its Wi-Fi is slow. It needs a helper beside
+# the service and the program iw, see docs/setup.md.
+[neighbours]
+interface = "wlan0"
+# 0: only when somebody presses the button. Otherwise 10 or more.
+every_minutes = 60
+# As under [speedtest].
+skip_while_in_use = []
+
 # Buttons that act on the network. Each stays off until you turn it on.
 [controls]
 disconnect = false
