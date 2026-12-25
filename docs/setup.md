@@ -128,8 +128,8 @@ IPAddressAllow=100.64.0.0/10
 8.8.8.8. If you name others under `[internet]`, allow them in the service the
 same way.
 
-**The buttons.** Turn on the ones you want under `[controls]`. Lights, ports
-and blocking need the script on the router that came with this version.
+**The buttons.** Turn on the ones you want under `[controls]`. Lights, ports,
+blocking and channels need the script on the router that came with this version.
 
 - `lights` switches the router's own lights off, not those of the satellites.
 - `ports` switches the router's jacks off, except the one to the internet, one
@@ -138,9 +138,14 @@ and blocking need the script on the router that came with this version.
   router. On a satellite it can stay on the Wi-Fi and reach other devices
   there. A phone with a private address comes back with another one.
 
-The router forgets all three when it restarts. Phoniquiti remembers them and
-does them again a few minutes later. To get everything back without it, restart
-the router while Phoniquiti is off.
+- `channels` lets "Optimize channels" on the Wi-Fi page move the router to a
+  quieter channel. It only ever happens when you press Apply. `dfs_channels` also
+  allows the 5 GHz channels that radar uses, too: the router listens there for
+  a minute before it sends, and has to leave if it hears any.
+
+The router forgets all of them when it restarts. Phoniquiti remembers the first
+three and does them again a few minutes later; channels are left to the router.
+To get everything back without it, restart the router while Phoniquiti is off.
 
 **This machine and a 3D printer.** See `[extras]`.
 

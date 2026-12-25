@@ -3,7 +3,7 @@
 
 use super::net::*;
 use super::story::{Seen, Story};
-use crate::model::{Mac, SatState, Switch, Ts};
+use crate::model::{Band, Mac, SatState, Switch, Ts};
 use std::io::Write;
 
 const HEADER: &str = "ADDR               AID CHAN TXRATE RXRATE RSSI MINRSSI MAXRSSI IDLE  TXSEQ  RXSEQ  CAPS XCAPS ACAPS     \
@@ -24,6 +24,7 @@ macro_rules! line {
 struct Station {
     mac: Mac,
     phy: &'static Phy,
+    channel: u16,
     dbm: i32,
     /// The usual signal, which the lowest and highest hang on.
     usual_dbm: i32,
@@ -48,6 +49,7 @@ pub fn poll(story: &Story, start: Ts, t: i64) -> Vec<u8> {
     satellites(&mut out, story, t);
     air(&mut out, t);
     jacks(&mut out, story, t);
+    channels(&mut out);
     switches(&mut out, story, t);
     satellite_devices(&mut out, story, start, t);
     link_rates(&mut out, story, start, t);
@@ -135,6 +137,12 @@ fn jacks(out: &mut Vec<u8>, story: &Story, t: i64) {
     }
 }
 
+/// Never those of the link to the satellites.
+fn channels(out: &mut Vec<u8>) {
+    line!(out, "@@channels wifi1\n1 7 2 8 3 9 4 10 5 11 6");
+    line!(out, "@@channels wifi0\n36 52 40 56 44 60 48 64");
+}
+
 fn switches(out: &mut Vec<u8>, story: &Story, t: i64) {
     line!(out, "@@switches");
     if let Some(on) = story.lights(t) {
@@ -172,6 +180,7 @@ fn stations(out: &mut Vec<u8>, story: &Story, t: i64) {
     let mut on_2g = vec![];
     let mut on_5g = vec![];
     let mut backhaul = vec![];
+    let on = (story.channel(Band::G24, t), story.channel(Band::G5, t));
     let rates = |phy: &Phy, seed: u64, doubtful: bool| {
         let (tx, rx) = (pick(phy.kbps, seed + 0x4000, t / 20), pick(phy.kbps, seed + 0x5000, t / 20));
         let read = |salt| if doubtful && is_false_reading(seed + salt, t) { 48_000 } else { tx };
@@ -191,6 +200,7 @@ fn stations(out: &mut Vec<u8>, story: &Story, t: i64) {
         let station = Station {
             mac: dev.mac,
             phy,
+            channel: if phy.band == "5G" { on.1 } else { on.0 },
             dbm: usual_dbm + (3.0 * noise(seed + 0x3000, t, 60)).round() as i32,
             usual_dbm,
             idle: match left {
@@ -224,6 +234,7 @@ fn stations(out: &mut Vec<u8>, story: &Story, t: i64) {
         backhaul.push(Station {
             mac: unit.radio(),
             phy,
+            channel: phy.channel,
             dbm: satellite_dbm(unit, t),
             usual_dbm: if unit == Unit::Garage { -68 } else { -52 },
             idle: 0,
@@ -243,12 +254,12 @@ fn stations(out: &mut Vec<u8>, story: &Story, t: i64) {
         line!(out, "BACKHAUL:AP:wifi1:ath11");
     }
     line!(out, "NORMAL:AP:wifi0:ath0\nBACKHAUL:AP:wifi2:ath2");
-    radio(out, "ath0", "5.24", &on_5g);
-    radio(out, "ath1", "2.462", &on_2g);
+    radio(out, "ath0", on.1, &on_5g);
+    radio(out, "ath1", on.0, &on_2g);
     if spare {
-        radio(out, "ath11", "2.462", &[]);
+        radio(out, "ath11", on.0, &[]);
     }
-    radio(out, "ath2", "5.785", &backhaul);
+    radio(out, "ath2", UPSTAIRS_LINK.channel, &backhaul);
     for s in on_5g.iter().chain(&on_2g).chain(&backhaul) {
         line!(out, "@@ap {}", s.mac);
         line!(out, "Tx Success Data Bytes           = {}", s.tx_bytes);
@@ -261,7 +272,10 @@ fn stations(out: &mut Vec<u8>, story: &Story, t: i64) {
     }
 }
 
-fn radio(out: &mut Vec<u8>, name: &str, frequency: &str, stations: &[Station]) {
+fn radio(out: &mut Vec<u8>, name: &str, channel: u16, stations: &[Station]) {
+    let mhz = if channel > 14 { 5000 + 5 * channel } else { 2407 + 5 * channel };
+    // As the router writes it: 5.24, not 5.240.
+    let frequency = f64::from(mhz) / 1000.0;
     line!(out, "@@radio {name}\n{frequency}\n@@sta {name}\n{HEADER}");
     for (i, s) in stations.iter().enumerate() {
         if i > 0 && i % 3 == 0 {
@@ -277,7 +291,7 @@ fn row(aid: usize, s: &Station) -> String {
         "{} {aid:>4} {:>4} {:>3}M   {:>4}M {:>4}    {:>4}    {:>4} {:>4} {:>6} {:>7} {:>5} {:>5} NULL    0          \
          b {:>14} {:>15} {:>15} {}     RSN WME IEEE80211_MODE_{}  {} {}   {}  ",
         s.mac,
-        p.channel,
+        s.channel,
         s.row_kbps.0 / 1000,
         s.row_kbps.1 / 1000,
         s.dbm,
@@ -485,6 +499,7 @@ mod tests {
             let s = Station {
                 mac: mac(first, last),
                 phy,
+                channel: phy.channel,
                 dbm,
                 usual_dbm: dbm,
                 idle,

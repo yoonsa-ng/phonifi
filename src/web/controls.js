@@ -39,7 +39,7 @@ const RECENT_S = 600;
 const FIRST_ROWS = 10;
 const MORE_ROWS = 20;
 
-let known = null; // the last answer of /api/actions
+export let known = null; // the last answer of /api/actions
 let trouble = null; // why there is none
 let shown = FIRST_ROWS;
 /** Actions without an outcome so far. The page says when they get one. */
@@ -73,6 +73,12 @@ async function load() {
   for (const fn of waiting) fn();
 }
 
+/** Says how these actions end. The router usually answers within seconds. */
+export function track(ids) {
+  for (const id of ids) pending.add(id);
+  for (const ms of [0, 700, 2000]) setTimeout(load, ms);
+}
+
 /** The last action of one of these kinds on this target. A port has only its name. */
 function newest(kinds, target) {
   const mac = target && target.mac ? target.mac : null;
@@ -100,6 +106,17 @@ export function whyNoSwitch(setting) {
   return known.enabled[setting] ? "" : `Turned off in Phoniquiti's settings: ${setting} under [controls].`;
 }
 
+/** Why no channel can be changed here, or "" if it can. */
+export function whyNoChannels() {
+  if (!known) return trouble || LOADING;
+  if (live.stale) return "The router cannot be reached, so nothing can be sent.";
+  if (!live.state.router.radios.some((r) => r.channels)) {
+    return "Applying needs the router update: the newer script that came with this version of Phoniquiti.";
+  }
+  if (!known.enabled.channels) return "Applying is turned off in Phoniquiti's settings: channels under [controls].";
+  return routerReboot() ? "The router is rebooting." : "";
+}
+
 /**
  * What the router and the owner say about something that can be switched off:
  * { off, wanted }. `off` is null if the router cannot say.
@@ -122,7 +139,7 @@ export function switchedOff(what, target) {
 const followers = new Set();
 const updates = new WeakMap();
 
-function follow(element, fn) {
+export function follow(element, fn) {
   updates.set(element, fn);
   followers.add({ ref: new WeakRef(element), arrived: false });
   fn();
@@ -155,6 +172,7 @@ function act(kind, target) {
     case "port_on": return el("span", "", `Switch ${target.toLowerCase()} on`);
     case "block": return el("span", "", "Block ", name(target));
     case "unblock": return el("span", "", "Allow ", name(target), " again");
+    case "channel": return el("span", "", `Move ${target}`);
     default: return el("span", "", kind === "disconnect" ? "Disconnect " : "Reboot ", name(target));
   }
 }
@@ -181,6 +199,9 @@ function announce(a) {
     toast(el("span", "", act(a.kind, a.name), ` failed: ${detail(a)}`), "critical");
   } else if (a.outcome === "no_response") {
     toast(el("span", "", act(a.kind, a.name), `: ${detail(a)}`), "critical");
+  } else if (a.kind === "channel") {
+    toast(`The router moved ${a.name}.`, "good");
+    refresh();
   } else if (a.kind === "disconnect") {
     toast(el("span", "", who, " was disconnected. It may come back by itself."), "good");
   } else if (a.kind in AFTER) {

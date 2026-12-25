@@ -16,10 +16,13 @@ const ICONS = {
   router_hot: "router_hot",
   watched_gone: "left",
   new_device: "new_device",
+  channel_changed: "channel_changed",
 };
+/** Told, but nothing is wrong. */
+const HARMLESS = ["new_device", "channel_changed"];
 const FILTERS = {
   all: { label: "Everything", keep: () => true, none: `Nothing in the last ${DAYS} days.` },
-  trouble: { label: "Problems", keep: (a) => a.kind !== "new_device", none: `No problems in the last ${DAYS} days.` },
+  trouble: { label: "Problems", keep: (a) => !HARMLESS.includes(a.kind), none: `No problems in the last ${DAYS} days.` },
   devices: { label: "New devices", keep: (a) => a.kind === "new_device", none: `No new device in the last ${DAYS} days.` },
 };
 const LEVELS = { critical: "Critical", warning: "Warning", info: "For your information" };

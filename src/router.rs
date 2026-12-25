@@ -3,7 +3,7 @@
 
 use crate::config::{CanaryConfig, Config};
 use crate::control::{Commander, NotDone, Order, Sending};
-use crate::model::Switch;
+use crate::model::{Band, Move, Switch};
 use crate::source::{RawPoll, Source, SourceError};
 use anyhow::bail;
 use std::io::ErrorKind;
@@ -155,6 +155,8 @@ fn words(order: Order) -> String {
         Order::On(Switch::Port(n)) => format!("port-on {n}"),
         Order::Off(Switch::Device(mac)) => format!("block {mac}"),
         Order::On(Switch::Device(mac)) => format!("unblock {mac}"),
+        Order::Channel(Move { band: Band::G24, from, to }) => format!("channel 2.4 {from} {to}"),
+        Order::Channel(Move { band: Band::G5, from, to }) => format!("channel 5 {from} {to}"),
     }
 }
 
@@ -417,6 +419,8 @@ mod tests {
             (Order::On(Switch::Port(3)), "port-on 3"),
             (Order::Off(Switch::Device(m)), "block 00:00:5e:00:53:10"),
             (Order::On(Switch::Device(m)), "unblock 00:00:5e:00:53:10"),
+            (Order::Channel(Move { band: Band::G24, from: 6, to: 11 }), "channel 2.4 6 11"),
+            (Order::Channel(Move { band: Band::G5, from: 48, to: 52 }), "channel 5 48 52"),
         ] {
             *expected.last_mut().unwrap() = request;
             assert_eq!(arguments(&link.commander().line.request(&words(order))), expected);
@@ -659,6 +663,12 @@ mod tests {
             }
         }
         assert_eq!(words(Order::RebootRouter), "reboot-router");
+        for n in [0, 1, u16::MAX] {
+            for band in [Band::G24, Band::G5] {
+                let request = words(Order::Channel(Move { band, from: n, to: n }));
+                assert!(request.bytes().all(|b| b.is_ascii_digit() || b" .chanel".contains(&b)), "{request}");
+            }
+        }
     }
 
     /// With the real ssh, against somebody who hangs up at once.

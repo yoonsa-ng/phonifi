@@ -10,7 +10,7 @@ use crate::control::{Commander, NotDone, Order, Sending};
 use crate::discover::{Clue, Heard};
 use crate::history::History;
 use crate::internet::MadeUp;
-use crate::model::{LabelChange, SatState, Switch, Ts};
+use crate::model::{Band, LabelChange, Move, SatState, Switch, Ts};
 use crate::source::{RawPoll, Source, SourceError};
 use crate::store::Store;
 use std::net::Ipv4Addr;
@@ -124,10 +124,24 @@ impl DemoCommander {
             Order::Off(Switch::Device(mac)) if net::Unit::SATELLITES.iter().any(|u| mac.same_unit(&u.mac())) => {
                 return refused("this is a satellite");
             }
+            Order::Channel(m) if story.channel(m.band, t) != m.from => {
+                return refused("the router is not on this channel any more");
+            }
+            Order::Channel(m) if !offered(m) => {
+                return refused("this radio does not offer this channel");
+            }
             _ => {}
         }
         self.stage.orders.lock().unwrap_or_else(PoisonError::into_inner).push((t, order));
         Ok(())
+    }
+}
+
+/// As in `text::channels`.
+fn offered(m: Move) -> bool {
+    match m.band {
+        Band::G24 => (1..=11).contains(&m.to),
+        Band::G5 => (36..=64).contains(&m.to) && m.to % 4 == 0,
     }
 }
 

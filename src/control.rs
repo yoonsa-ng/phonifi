@@ -1,5 +1,5 @@
 //! The buttons: disconnect or block a device, reboot a satellite or the router,
-//! switch its lights or a jack off. A press is written down before anything is
+//! switch its lights or a jack off, move its Wi-Fi to a better channel. A press is written down before anything is
 //! sent, and a reboot is followed until the unit is back. What is switched off
 //! is remembered, because the router forgets it when it restarts.
 
@@ -10,6 +10,7 @@ use crate::api::{self, Answer, AppState, Params, Refusal};
 use crate::config::ControlsConfig;
 use crate::history::History;
 use crate::model::*;
+use crate::neighbours;
 use crate::store::Store;
 use axum::body::Bytes;
 use axum::extract::State;
@@ -31,6 +32,12 @@ use watch::{is_live, Watch, BACK_BY_S};
 const WAIT_S: i64 = 300;
 /// Two presses of the same button within this time are one too many.
 const TWICE_S: i64 = 10;
+/// Channels are not changed again before this has passed, unless the router
+/// refused.
+const MOVED_S: i64 = 120;
+/// If the router does not say whether it changed a channel, its polls do, by
+/// then. Before it uses a channel with radar on it, it listens for a minute.
+const ARRIVED_BY: Duration = Duration::from_secs(100);
 /// Whether the buttons have been tried on a real router.
 const TESTED: bool = false;
 
@@ -45,6 +52,10 @@ const OUT_OF_REACH: &str = "The router cannot be reached at the moment, so nothi
 const OLD_SCRIPT: &str =
     "The script on the router is too old for this. It needs the one that came with this Phoniquiti.";
 
+const OVERTAKEN: &str = "This proposal is out of date, so nothing was sent. Look at the new one first.";
+const TURNED_OFF: &str = "This button is turned off in Phoniquiti's settings.";
+const NO_CONFIRM: &str = "Nothing was sent: \"confirm\" has to be true.";
+
 /// Everything the router can be told. There is no way to say anything else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Order {
@@ -54,6 +65,7 @@ pub enum Order {
     /// Lights and jacks go off, a device is blocked.
     Off(Switch),
     On(Switch),
+    Channel(Move),
 }
 
 impl Order {
@@ -68,13 +80,14 @@ impl Order {
             Order::On(Switch::Port(_)) => ActionKind::PortOn,
             Order::Off(Switch::Device(_)) => ActionKind::Block,
             Order::On(Switch::Device(_)) => ActionKind::Unblock,
+            Order::Channel(_) => ActionKind::Channel,
         }
     }
     fn mac(self) -> Option<Mac> {
         match self {
             Order::Disconnect(mac) | Order::RebootSatellite(mac) => Some(mac),
             Order::Off(Switch::Device(mac)) | Order::On(Switch::Device(mac)) => Some(mac),
-            Order::RebootRouter | Order::Off(_) | Order::On(_) => None,
+            Order::RebootRouter | Order::Off(_) | Order::On(_) | Order::Channel(_) => None,
         }
     }
 }
@@ -159,6 +172,8 @@ struct Lately {
     disconnects: HashMap<Mac, Ts>,
     /// Off or on, and when.
     switches: HashMap<Switch, (bool, Ts)>,
+    /// When somebody last changed channels.
+    moved: Option<Ts>,
 }
 
 impl Controls {
@@ -215,6 +230,11 @@ impl Controls {
             Button::Ports => self.config.ports,
             Button::Block => self.config.block,
         }
+    }
+
+    /// Whether the owner lets 5 GHz use channels with radar on them.
+    pub fn may_use_radar(&self) -> bool {
+        self.config.dfs_channels
     }
 
     /// The router's picture together with what was switched since the last
@@ -284,6 +304,82 @@ impl Controls {
                 self.follow(action, was_dark, was_dark && taken).await;
             }
         }
+    }
+
+    /// Checks a change of channels and writes it down, one action for each band.
+    async fn accept_moves(self: Arc<Self>, moves: Vec<Move>) -> Result<Vec<i64>, Refusal> {
+        let mut lately = self.lately.lock().await;
+        let snapshot = self.live.borrow().clone();
+        let now = api::now();
+        lately.check_moves(now, &snapshot, &moves)?;
+        let mut all: Vec<(Move, Action)> = vec![];
+        for m in moves {
+            let mut action = new_action(now, Order::Channel(m), m.to_string());
+            match self.save(&action).await {
+                Ok(id) => action.id = id,
+                Err(e) => {
+                    for (_, mut other) in all {
+                        other.finish(ActionOutcome::Failed, Some("Not everything could be written down.".into()));
+                        self.record(&other).await;
+                    }
+                    return Err(not_written(e));
+                }
+            }
+            all.push((m, action));
+        }
+        lately.moved = Some(now);
+        let ids = all.iter().map(|(_, action)| action.id).collect();
+        tokio::spawn(self.clone().carry_moves(all));
+        Ok(ids)
+    }
+
+    /// One band after the other. Nothing here ever tries again by itself, and
+    /// after a restart the router is back on the channels it chooses.
+    async fn carry_moves(self: Arc<Self>, moves: Vec<(Move, Action)>) {
+        let mut refused = true;
+        for (m, mut action) in moves {
+            let order = Order::Channel(m);
+            tracing::info!("sending {order:?}");
+            let answer = self.commander.send(order).await;
+            if let Err(e) = &answer {
+                tracing::warn!("{order:?}: {e:?}");
+            }
+            let arrived = match answer {
+                Ok(()) => true,
+                Err(NotDone::Refused(why)) => {
+                    action.finish(ActionOutcome::Failed, Some(why));
+                    self.record(&action).await;
+                    continue;
+                }
+                Err(NotDone::Unclear(_)) => {
+                    action.detail = Some("Waiting for the router to show up on the new channel.".into());
+                    self.record(&action).await;
+                    self.arrives(m).await
+                }
+            };
+            refused = false;
+            if arrived {
+                action.finish(ActionOutcome::Done, None);
+                let text = format!("The router moved {m}");
+                self.note(Event { at: api::now(), kind: EventKind::ChannelChanged, mac: None, text }).await;
+            } else {
+                let why = "The router was asked, but did not show up on the new channel.";
+                action.finish(ActionOutcome::NoResponse, Some(why.into()));
+            }
+            self.record(&action).await;
+        }
+        if refused {
+            // It may be tried again at once.
+            self.lately.lock().await.moved = None;
+        }
+    }
+
+    /// Whether the polls show the new channel before the time is up.
+    async fn arrives(&self, m: Move) -> bool {
+        let mut live = self.live.clone();
+        let there = |s: &Arc<Snapshot>| devices_radio(s, m.band).is_some_and(|r| r.channel == Some(m.to));
+        let seen = timeout(ARRIVED_BY, live.wait_for(there)).await;
+        matches!(seen, Ok(Ok(_)))
     }
 
     async fn accept_switch(self: Arc<Self>, order: Order, what: Switch) -> Result<i64, Refusal> {
@@ -468,7 +564,7 @@ impl Controls {
             (ActionKind::Disconnect, Some(mac)) if outcome == ActionOutcome::Failed => {
                 lately.disconnects.remove(&mac);
             }
-            (ActionKind::Disconnect, _) => {}
+            (kind, _) if !kind.is_reboot() => {}
             // Refused: it may be tried again at once.
             (_, unit) if newest && outcome == ActionOutcome::Failed => {
                 lately.reboots.remove(&unit);
@@ -492,6 +588,7 @@ impl Controls {
             ActionKind::LightsOn | ActionKind::PortOn => format!("Somebody switched {thing} on again on this page"),
             ActionKind::Block => format!("Somebody blocked {thing} on this page"),
             ActionKind::Unblock => format!("Somebody let {thing} back in on this page"),
+            ActionKind::Channel => format!("Somebody moved {thing} on this page"),
         };
         if by == By::Phoniquiti {
             let done = if action.kind == ActionKind::Block { "blocked" } else { "switched off" };
@@ -519,6 +616,12 @@ impl Controls {
         let (store, action) = (self.store.clone(), action.clone());
         tokio::task::spawn_blocking(move || store.save_action(&action)).await?
     }
+}
+
+/// The radio for devices on a band, never the one that only links the
+/// satellites.
+fn devices_radio(s: &Snapshot, band: Band) -> Option<&RadioView> {
+    s.router.radios.iter().find(|r| r.band == Some(band) && r.for_devices)
 }
 
 const LIGHTS: &str = "Lights";
@@ -646,6 +749,32 @@ impl Lately {
         Ok((name, was_dark))
     }
 
+    /// That these are the best channels was looked up already.
+    fn check_moves(&self, now: Ts, s: &Snapshot, moves: &[Move]) -> Result<(), Refusal> {
+        if s.freshness.last_good_poll.is_none() {
+            return Err(not_now(NO_DATA));
+        }
+        if self.router_reboot(now).is_some() {
+            return Err(not_now(REBOOTING));
+        }
+        if self.moved.is_some_and(|at| (now - at).abs() < MOVED_S) {
+            return Err(not_now("The channels were changed a moment ago. Try again in two minutes."));
+        }
+        if !is_live(s, now) {
+            return Err(not_now(OUT_OF_REACH));
+        }
+        for m in moves {
+            let radio = devices_radio(s, m.band).filter(|r| r.channel == Some(m.from));
+            let radio = radio.ok_or_else(|| not_now(OVERTAKEN))?;
+            match &radio.channels {
+                None => return Err(not_now(OLD_SCRIPT)),
+                Some(all) if !all.contains(&m.to) => return Err(not_now(OVERTAKEN)),
+                Some(_) => {}
+            }
+        }
+        Ok(())
+    }
+
     /// The name of what is to be switched. The router's script checks again,
     /// and more: only it knows where this computer is connected.
     fn check_switch(
@@ -732,6 +861,48 @@ pub fn routes() -> axum::Router<AppState> {
         .route("/api/actions/lights", press(Button::Lights))
         .route("/api/actions/port", press(Button::Ports))
         .route("/api/actions/block", press(Button::Block))
+        .route("/api/actions/channels", post(change_channels))
+}
+
+/// Applies what `GET /api/neighbours/plan` proposes, and nothing else.
+async fn change_channels(State(s): State<AppState>, body: Bytes) -> Result<(StatusCode, Json<Value>), Refusal> {
+    let moves = read_moves(&body);
+    if !s.controls.config.channels {
+        return Err(Refusal::new(StatusCode::FORBIDDEN, TURNED_OFF));
+    }
+    let moves = moves?;
+    // Exactly what somebody saw: no newer scan came between, and the router is
+    // still where it was.
+    let (_, plan) = neighbours::plan(&s);
+    let proposed = |m: &Move| plan.iter().any(|a| (a.band, a.present, a.best) == (m.band, Some(m.from), m.to));
+    if !moves.iter().all(proposed) {
+        return Err(not_now(OVERTAKEN));
+    }
+    let ids = tokio::spawn(s.controls.clone().accept_moves(moves)).await.map_err(|e| went_wrong("channels", e))??;
+    Ok((StatusCode::ACCEPTED, Json(json!({"ok": true, "ids": ids}))))
+}
+
+fn read_moves(body: &[u8]) -> Result<Vec<Move>, Refusal> {
+    let body: Value = serde_json::from_slice(body).unwrap_or_default();
+    if !body.is_object() {
+        return Err(Refusal::bad("The body must be a JSON object."));
+    }
+    if body["confirm"] != true {
+        return Err(Refusal::bad(NO_CONFIRM));
+    }
+    let moves: Vec<Move> = serde_json::from_value(body["changes"].clone()).unwrap_or_default();
+    let twice = moves.len() == 2 && moves[0].band == moves[1].band;
+    if !(1..=2).contains(&moves.len()) || twice || moves.iter().any(|m| m.from == m.to) {
+        let why =
+            "Nothing was sent: \"changes\" has to name a band, and the channels \"from\" and \"to\", for each change.";
+        return Err(Refusal::bad(why));
+    }
+    Ok(moves)
+}
+
+fn went_wrong(what: impl std::fmt::Debug, e: tokio::task::JoinError) -> Refusal {
+    tracing::error!("{what:?}: {e}");
+    Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong. Phoniquiti's log says what.")
 }
 
 async fn press(controls: Arc<Controls>, button: Button, body: Bytes) -> Result<(StatusCode, Json<Value>), Refusal> {
@@ -740,15 +911,12 @@ async fn press(controls: Arc<Controls>, button: Button, body: Bytes) -> Result<(
     // by now.
     let undoes = matches!(&order, Ok(Order::On(what)) if controls.is_off(*what));
     if !controls.is_on(button) && !undoes {
-        return Err(Refusal::new(StatusCode::FORBIDDEN, "This button is turned off in Phoniquiti's settings."));
+        return Err(Refusal::new(StatusCode::FORBIDDEN, TURNED_OFF));
     }
     let order = order?;
     // In a task of its own: a page that is closed now must not leave an action
     // that is written down but never sent.
-    let id = tokio::spawn(controls.accept(order)).await.map_err(|e| {
-        tracing::error!("{order:?}: {e}");
-        Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong. Phoniquiti's log says what.")
-    })??;
+    let id = tokio::spawn(controls.accept(order)).await.map_err(|e| went_wrong(order, e))??;
     Ok((StatusCode::ACCEPTED, Json(json!({"ok": true, "id": id}))))
 }
 
@@ -758,7 +926,7 @@ fn read_order(button: Button, body: &[u8]) -> Result<Order, Refusal> {
         return Err(Refusal::bad("The body must be a JSON object."));
     }
     if body["confirm"] != true {
-        return Err(Refusal::bad("Nothing was sent: \"confirm\" has to be true."));
+        return Err(Refusal::bad(NO_CONFIRM));
     }
     let mac = || api::mac(body["mac"].as_str().unwrap_or_default());
     let flag = |key: &str| {
@@ -811,6 +979,7 @@ async fn list(State(s): State<AppState>, params: Params) -> Answer {
             "lights": c.is_on(Button::Lights),
             "ports": c.is_on(Button::Ports),
             "block": c.is_on(Button::Block),
+            "channels": c.config.channels,
         },
         // Lights, ports and blocking need a newer script on the router.
         "needs_script": needs_script,

@@ -550,6 +550,7 @@ async fn the_page_and_its_files() {
         ("/wifi.js".into(), JS),
         ("/linespeed.js".into(), JS),
         ("/neighbours.js".into(), JS),
+        ("/optimize.js".into(), JS),
         ("/probes.css".into(), CSS),
     ];
     for panel in ["chart", "header", "topology", "rail", "backhaul", "clients", "outages", "controls", "extras"] {
@@ -968,6 +969,8 @@ async fn what_the_owner_should_have_been_told() {
         (2200, RouterUnreachable, None, "The router did not answer"),
         (3000, RouterHot, None, "The router is hot: 91 °C"),
         (4000, NewDevice, Some(0x46), "New device: Tablet"),
+        (4500, ChannelChanged, None, "The router moved 2.4 GHz from channel 6 to channel 11"),
+        (4600, Action, None, "Somebody pressed another button"),
         (5000, Left, Some(0x44), "NAS left"),
         (5030, Joined, Some(0x44), "NAS joined"), // only a blink
         (6000, Left, Some(0x44), "NAS left"),
@@ -997,6 +1000,7 @@ async fn what_the_owner_should_have_been_told() {
         [
             (7000, "watched_gone", "warning", None, true),
             (6000, "watched_gone", "warning", Some(6300), false),
+            (4500, "channel_changed", "info", None, false),
             (4000, "new_device", "info", None, false),
             // The router is not hot now, and nobody saw it cool down.
             (3000, "router_hot", "warning", None, false),
@@ -1009,18 +1013,19 @@ async fn what_the_owner_should_have_been_told() {
         ]
     );
     assert_eq!((&list[0]["text"], &list[0]["mac"]), (&json!("NAS was not connected"), &json!(mac(0x44))));
-    assert_eq!((&list[5]["more"], &list[6]["more"]), (&Value::Null, &json!("It restarted.")));
-    assert_eq!((&list[9]["text"], &list[9]["mac"]), (&json!("Upstairs stopped answering"), &json!(SATELLITE)));
+    assert_eq!(list[2]["text"], json!("The router moved 2.4 GHz from channel 6 to channel 11"));
+    assert_eq!((&list[6]["more"], &list[7]["more"]), (&Value::Null, &json!("It restarted.")));
+    assert_eq!((&list[10]["text"], &list[10]["mac"]), (&json!("Upstairs stopped answering"), &json!(SATELLITE)));
 
     n.live.send_modify(|s| Arc::make_mut(s).router.hot = true);
-    assert_eq!(alerts().await[3]["ongoing"], json!(true));
+    assert_eq!(alerts().await[4]["ongoing"], json!(true));
     // While the router is silent, nobody knows about the rest.
     n.live.send_modify(|s| Arc::make_mut(s).freshness.last_good_poll = Some(now() - 100));
     let list = alerts().await;
-    assert_eq!((&list[0]["ongoing"], &list[3]["ongoing"]), (&json!(false), &json!(false)));
+    assert_eq!((&list[0]["ongoing"], &list[4]["ongoing"]), (&json!(false), &json!(false)));
     // The restart is now part of the silence that goes on.
-    assert_eq!((&list[4]["kind"], &list[4]["ongoing"]), (&json!("router_unreachable"), &json!(true)));
-    assert_eq!((&list[4]["more"], list.len()), (&json!("It restarted."), 9));
+    assert_eq!((&list[5]["kind"], &list[5]["ongoing"]), (&json!("router_unreachable"), &json!(true)));
+    assert_eq!((&list[5]["more"], list.len()), (&json!("It restarted."), 10));
 }
 
 /// The page has a word and a drawing for everything a device can be.

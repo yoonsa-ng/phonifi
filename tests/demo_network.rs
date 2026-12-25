@@ -117,6 +117,16 @@ fn read(bytes: &[u8]) -> Read {
                     assert!(out.jacks.insert(mac.into(), number(jack)).is_none());
                 }
             }
+            ("channels", [chip]) => {
+                let offered: Vec<u16> = body.iter().flat_map(|l| l.split(' ')).map(number).collect();
+                // Never the link to the satellites.
+                let right = match *chip {
+                    "wifi1" => offered.iter().all(|c| (1..=11).contains(c)) && offered.len() == 11,
+                    "wifi0" => offered.iter().all(|c| (36..=64).contains(c)) && offered.len() == 8,
+                    _ => false,
+                };
+                assert!(right, "{chip}: {offered:?}");
+            }
             ("switches", []) => {
                 for l in &body {
                     let f: Vec<&str> = l.split(' ').collect();
@@ -327,7 +337,19 @@ fn every_poll_has_the_routers_layout_and_the_right_moment() {
         let mut want = vec!["phoniquiti", "sys", "ports", "heat", "internet", "topology"];
         r.radios.iter().for_each(|_| want.extend(["radio", "sta"]));
         r.rows.iter().for_each(|_| want.push("ap"));
-        want.extend(["satellite", "satping", "satellite", "satping", "air", "air", "air", "jacks", "switches"]);
+        want.extend([
+            "satellite",
+            "satping",
+            "satellite",
+            "satping",
+            "air",
+            "air",
+            "air",
+            "jacks",
+            "channels",
+            "channels",
+            "switches",
+        ]);
         want.extend(["satdevices", "linkrate", "linkrate"]);
         want.extend(["devices", "leases", "satlog", "end"]);
         assert_eq!(r.names, want, "at {t}");

@@ -4,6 +4,7 @@
 .probe-run { flex: 0 1 20rem; }
 .probe-run button { margin-bottom: .5rem; }
 .probe-run button[aria-disabled="true"] { opacity: .55; cursor: progress; }
+.probe-run .both { display: flex; flex-wrap: wrap; gap: 0 .5rem; }
 .probe-run .status:not(:empty) { margin-top: .5rem; }
 .probe-top ~ .note { margin-block: 0 1rem; padding-left: .7rem; border-left: 3px solid var(--warning); }
 .probe-top ~ .note:empty { display: none; }
@@ -31,6 +32,9 @@
 .key.count::before { content: "3"; color: var(--text); font-weight: 600; }
 
 .networks { margin-top: 1.25rem; }
+
+.plan .headline { font-size: 1.25rem; font-weight: 650; }
+.plan .warn { padding: .5rem .75rem; background: var(--raised); border-left: 4px solid var(--warning); }
 .networks .whose { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .5rem; }
 
 @media (max-width: 40rem) {

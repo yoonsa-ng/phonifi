@@ -176,6 +176,10 @@ pub struct ControlsConfig {
     pub ports: bool,
     /// Keep devices out.
     pub block: bool,
+    /// Apply the channels that "Optimize channels" proposes.
+    pub channels: bool,
+    /// On 5 GHz, also those where a router has to make way for radar.
+    pub dfs_channels: bool,
 }
 
 fn d_iperf_port() -> u16 {
@@ -299,6 +303,8 @@ impl Config {
                 lights: true,
                 ports: true,
                 block: true,
+                channels: true,
+                dfs_channels: false,
             },
             extras: ExtrasConfig::default(),
             identify: IdentifyConfig::default(),

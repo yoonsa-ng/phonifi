@@ -40,6 +40,8 @@ const ALL_ON: ControlsConfig = ControlsConfig {
     lights: true,
     ports: true,
     block: true,
+    channels: true,
+    dfs_channels: false,
 };
 const ALL_OFF: ControlsConfig = ControlsConfig {
     disconnect: false,
@@ -48,6 +50,8 @@ const ALL_OFF: ControlsConfig = ControlsConfig {
     lights: false,
     ports: false,
     block: false,
+    channels: false,
+    dfs_channels: false,
 };
 
 fn mac(s: &str) -> Mac {
@@ -314,7 +318,7 @@ async fn a_button_that_is_off_does_nothing() {
         assert_eq!(
             enabled,
             json!({"disconnect": config.disconnect, "reboot_satellite": config.reboot_satellite,
-                   "reboot_router": config.reboot_router, "lights": true, "ports": true, "block": true})
+                   "reboot_router": config.reboot_router, "lights": true, "ports": true, "block": true, "channels": true})
         );
     }
 }
@@ -1084,7 +1088,7 @@ async fn the_list_is_as_documented() {
         v,
         json!({
             "enabled": {"disconnect": true, "reboot_satellite": true, "reboot_router": true,
-                        "lights": true, "ports": true, "block": true},
+                        "lights": true, "ports": true, "block": true, "channels": true},
             "needs_script": false,
             "tested": false,
             "wait_until": {"router": null, "satellites": {}},
@@ -1267,6 +1271,23 @@ fn a_device_of_the_demo_is_blocked() {
 }
 
 #[test]
+fn the_router_of_the_demo_changes_channels() {
+    let mut d = Demo::new(Scene::Calm);
+    d.during(0, 100);
+    let on = |s: &Snapshot| s.router.radios.iter().map(|r| r.channel.unwrap()).collect::<Vec<_>>();
+    // The last one is the link to the satellites.
+    assert_eq!(on(&d.at(100)), [11, 48, 157]);
+    for m in [Move { band: Band::G24, from: 11, to: 1 }, Move { band: Band::G5, from: 48, to: 64 }] {
+        d.press(101, ActionKind::Channel, Order::Channel(m)).unwrap();
+    }
+    let (before, after) = (d.at(100), d.at(110));
+    assert_eq!(on(&after), [1, 64, 157]);
+    assert_eq!(after.clients.len(), before.clients.len());
+    d.press(120, ActionKind::RebootRouter, Order::RebootRouter).unwrap();
+    assert_eq!(on(&d.during(120, 420).pop().unwrap().1), [11, 48, 157]);
+}
+
+#[test]
 fn the_router_of_the_demo_forgets_when_it_restarts() {
     let mut d = Demo::new(Scene::Calm);
     d.during(0, 100);
@@ -1301,6 +1322,8 @@ fn the_demos_router_refuses_like_the_real_one() {
         (Order::Off(Switch::Port(6)), "the router has no such port"),
         (Order::Off(Switch::Device(mac("00:00:5e:00:53:01"))), "this is the router itself"),
         (Order::Off(Switch::Device(mac(DEMO_GARAGE))), "this is a satellite"),
+        (Order::Channel(Move { band: Band::G24, from: 6, to: 11 }), "the router is not on this channel any more"),
+        (Order::Channel(Move { band: Band::G5, from: 48, to: 100 }), "this radio does not offer this channel"),
     ] {
         assert_eq!(why(order), wanted);
         assert!(gate.contains(&format!("fail \"{wanted}\"")), "{wanted}");

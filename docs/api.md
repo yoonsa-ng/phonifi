@@ -28,7 +28,8 @@ known data and must be shown greyed out, with `freshness.error`.
              "ports": [{"port": 1, "internet": true, "link_mbps": 2500, "to_mbps": 2.1, "from_mbps": 19.4}],
              "radios": [{"chip": "wifi1", "band": "2.4", "channel": 11, "for_devices": true,
                          "for_satellites": true, "own_pct": 5.0, "others_pct": 46.0,
-                         "networks": 14, "client_count": 4}],
+                         "networks": 14, "client_count": 4,
+                         "channels": [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]}],
              "lights": null, "ports_off": [4],
              "wanted_off": {"lights": false, "ports": [4]},
              "blocked": [{"mac": "02:00:5e:00:53:44", "name": "Old phone", "since": 1768430000,
@@ -92,6 +93,8 @@ known data and must be shown greyed out, with `freshness.error`.
   below 85 °C for a minute since.
 - `temperature_c`, the speeds, `ports` and the numbers in `radios` need the
   router script of 0.0.0.6 or later. Before that they are null or empty.
+- `channels` of a radio: where the router's script can move it. Null if it cannot:
+  an older script than that of 0.0.0.13, or the link to the satellites.
 - `lights`: false if they are switched off, true if somebody switched them on
   again, null if nobody has used them since the router started, so they are on.
 - `ports_off`: the router's jacks that are switched off. Null if the script on
@@ -130,7 +133,7 @@ What the owner would want to have been told, newest first, each trouble once:
 
 `days` is 1 to 365. `kind`: `satellite_out`, `internet_out` (a minute or
 longer), `router_unreachable`, `router_restarted`, `router_hot`, `watched_gone`
-(two minutes or longer) or `new_device`. `level`: `critical`, `warning` or
+(two minutes or longer), `channel_changed` or `new_device`. `level`: `critical`, `warning` or
 `info`. If `ended_at` is null and `ongoing` false, it has no length, or nobody
 saw its end. A restart, and the internet that is gone with it, belong to the
 router's silence.
@@ -257,7 +260,8 @@ The last scan of the Wi-Fi networks around the computer Phoniquiti runs on.
   {"bssid": "02:00:5e:00:53:60", "name": "Fern Street 4", "own": false,
    "band": "2.4", "channel": 1, "mhz": 2412, "width_mhz": 40, "middle_mhz": 2422,
    "signal_dbm": -58, "security": "WPA2", "stations": 3, "busy_pct": 23}],
- "advice": {"present": 11, "best": 1, "text": "On 2.4 GHz, channel 1 would be ..."}}
+ "advice": {"band": "2.4", "present": 11, "best": 1, "radar": false,
+            "text": "On 2.4 GHz, channel 1 would be ...", "places": [...]}}
 ```
 
 The loudest comes first. `name` is null for a network that hides it. `band` is
@@ -265,12 +269,40 @@ The loudest comes first. `name` is null for a network that hides it. `band` is
 `middle_mhz`. `security` is made of words for the owner. `stations` and
 `busy_pct` are what the network says of itself, or null. `own`: it has the name
 of the network that this computer is on (`on`), or comes from one of the
-owner's boxes. `advice` is about 2.4 GHz only, and null if nothing was heard
-there; `present` is the router's channel, or null.
+owner's boxes; `satellite` is then the satellite's address, null for the router.
+`advice` is about 2.4 GHz only, as in the plan below, and null if nothing was
+heard there.
 
 `skipped` is `{"at": ..., "why": "a sentence"}` if the last try gave nothing;
 the networks are then from the scan before. Nothing of this is saved in the
 history. `enabled` is false without `[neighbours]` in the settings.
+
+### `GET /api/neighbours/plan`
+Where the router's own Wi-Fi would be best, going by the last scan. Reading it
+changes nothing.
+
+```json
+{"at": 1768440000, "dfs_channels": false, "bands": [
+  {"band": "2.4", "present": 6, "best": 11, "radar": false, "text": "a sentence",
+   "places": [{"channel": 1, "first": 1, "last": 1, "networks": 4, "loudest_dbm": -61,
+               "satellites": 0, "score": 1.84}]}]}
+```
+
+`at` is the time of the scan, null without one; `bands` is then empty. A band is
+missing if nothing was heard there. `best` is the same as `present` if nothing
+is clearly better: the score has to drop by 30% and by 0.15. `present` is null if
+the router does not say where it is.
+
+- 2.4 GHz: only channels 1, 6 and 11.
+- 5 GHz: the router covers four channels at once, `first` to `last`, and
+  `channel` is the main one. Channels 52 to 144 share the air with radar and
+  count only with `dfs_channels` under `[controls]`; `radar` says that `best` is
+  one of them. The router's radio also has to offer the channel.
+- The link to the satellites is never part of it.
+
+`score`: each network counts by its loudness and by how much of the place it
+covers; 1 is one in the next room that covers all of it. A satellite counts like
+a neighbour, once. The rules are in `src/neighbours/advice.rs`.
 
 ### `GET /api/score`
 ```json
@@ -287,7 +319,7 @@ Largest deduction first. The rules are in `src/score.rs`.
 ### `GET /api/actions?limit=50`
 ```json
 {"enabled": {"disconnect": true, "reboot_satellite": false, "reboot_router": false,
-             "lights": true, "ports": false, "block": true},
+             "lights": true, "ports": false, "block": true, "channels": true},
  "needs_script": false,
  "tested": false,
  "wait_until": {"router": null, "satellites": {"00:00:5e:00:53:10": 1768440300}},
@@ -303,8 +335,9 @@ before it asks. `needs_script`: the script on the router is too old for
 lights, ports and blocking. The other buttons work with it.
 
 The `kind` of an action is `disconnect`, `reboot_satellite`, `reboot_router`,
-`lights_off`, `lights_on`, `port_off`, `port_on`, `block` or `unblock`. A port
-has no `mac`, only a `name`: "Port 3".
+`lights_off`, `lights_on`, `port_off`, `port_on`, `block`, `unblock` or
+`channel`. A port has no `mac`, only a `name`: "Port 3". So has a channel:
+"2.4 GHz from channel 6 to channel 11".
 
 ### `GET /api/extras`
 ```json
@@ -370,6 +403,25 @@ done again: once the router has been up for two minutes and every poll of half
 a minute says it is missing, then at most every five minutes and three times a
 day. Each time is an action and an event. With the button turned off in the
 settings this rests, but switching on again and allowing again always work.
+
+### `POST /api/actions/channels`
+Applies what the plan proposes. Nothing else ever changes a channel.
+
+```json
+{"confirm": true, "changes": [{"band": "2.4", "from": 6, "to": 11}]}
+```
+
+One change or two, one for each band. `202 {"ok": true, "ids": [7]}`, with one
+action for each band. `400` for anything malformed. `403` if `channels` is turned
+off in the settings. `409` if a change is not what the plan says now, because of
+a newer scan or because the router has moved; if the script on the router is too
+old, which `channels` of the radio being null also says; or within two minutes of
+the last change.
+
+Each band that has moved is an event and an alert, `channel_changed`, with the old
+and the new channel. If the router does not say whether it worked, the polls do,
+for up to 100 seconds. The change is not saved in the router: after a restart it
+chooses by itself again, and nothing here moves it back.
 
 ## Errors
 `{"ok": false, "error": "a sentence for the owner"}` with 400, 403, 404, 405,

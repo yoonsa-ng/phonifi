@@ -9,6 +9,8 @@
 mod advice;
 mod demo;
 
+pub use advice::Advice;
+
 use crate::api::{self, snapshot, Answer, AppState, Refusal};
 use crate::config::NeighboursConfig;
 use crate::model::*;
@@ -57,7 +59,7 @@ impl Neighbours {
     pub fn start(config: NeighboursConfig, live: watch::Receiver<Arc<Snapshot>>, helper: Option<Mail>) -> Arc<Self> {
         let this = Self::new(config, live, helper, in_use::TABLES.map(PathBuf::from).into());
         if this.helper.is_none() {
-            this.keep(api::now(), Ok(demo::made_up(api::now())));
+            this.keep(api::now(), Ok(demo::made_up(api::now(), &this.live.borrow().router.radios)));
         }
         tokio::spawn(this.clone().keep_schedule());
         this
@@ -118,7 +120,7 @@ impl Neighbours {
     async fn look(&self) -> Result<Scan, String> {
         let Some(helper) = &self.helper else {
             tokio::time::sleep(Duration::from_secs(4)).await;
-            return Ok(demo::made_up(api::now()));
+            return Ok(demo::made_up(api::now(), &self.live.borrow().router.radios));
         };
         let ask = Ask { interface: self.config.interface.clone() };
         let reply: Result<Reply<Result<Scan, Trouble>>, Lost> = helper.send(ask, PATIENCE).await;
@@ -187,11 +189,29 @@ struct Shown {
     channel: u32,
     /// It belongs to the owner's router or satellites.
     own: bool,
+    /// Which satellite it comes from.
+    satellite: Option<Mac>,
 }
 
-/// `GET` and `POST /api/neighbours`.
+/// `GET` and `POST /api/neighbours`, and what follows from them.
 pub fn routes() -> axum::Router<AppState> {
-    axum::Router::new().route("/api/neighbours", get(results).post(run))
+    axum::Router::new().route("/api/neighbours", get(results).post(run)).route("/api/neighbours/plan", get(proposal))
+}
+
+/// The best channels for the router, going by the last scan, and when that was.
+/// Reads only: `src/control.rs` compares what somebody wants to apply with it.
+pub fn plan(s: &AppState) -> (Option<Ts>, Vec<Advice>) {
+    let Some(n) = &s.probes.neighbours else { return (None, vec![]) };
+    let live = snapshot(s);
+    let seen = n.seen();
+    let Some((at, scan)) = &seen.scan else { return (None, vec![]) };
+    let networks = shown(scan, &live.satellites);
+    (Some(*at), advice::plan(&networks, &live.router.radios, s.controls.may_use_radar()))
+}
+
+async fn proposal(State(s): State<AppState>) -> Answer {
+    let (at, bands) = plan(&s);
+    Ok(Json(json!({"at": at, "dfs_channels": s.controls.may_use_radar(), "bands": bands})))
 }
 
 /// Tells the owner's own networks from the others: by name, and by address,
@@ -203,7 +223,8 @@ fn shown(scan: &Scan, satellites: &[SatelliteView]) -> Vec<Shown> {
     let show = |n: &Network| {
         let (band, channel) = channel(n.mhz)?;
         let own = named(n) || boxes.iter().any(|b| b.same_unit(&n.bssid));
-        Some(Shown { network: n.clone(), band, channel, own })
+        let satellite = satellites.iter().map(|s| s.mac).find(|mac| mac.same_unit(&n.bssid));
+        Some(Shown { network: n.clone(), band, channel, own, satellite })
     };
     scan.networks.iter().filter_map(show).collect()
 }
@@ -223,7 +244,7 @@ async fn results(State(s): State<AppState>) -> Answer {
         let networks = scan.map_or(vec![], |scan| shown(scan, &n.live.borrow().satellites));
         (at, scan.and_then(|s| s.on.clone()), networks, seen.skipped.clone())
     };
-    let advice = at.and_then(|_| advice::advice(&networks, &snapshot(&s).router.radios));
+    let advice = at.and_then(|_| advice::on_2g(&networks, &snapshot(&s).router.radios));
     let skipped = skipped.map(|(at, why)| json!({"at": at, "why": why}));
     Ok(Json(json!({"enabled": true, "running": running, "every_minutes": n.config.every_minutes, "next_at": next_at,
                    "at": at, "skipped": skipped, "on": on, "networks": networks, "advice": advice})))

@@ -2,6 +2,7 @@
 // all of them in a table. The names come from strangers.
 import { ask, button, chip, el, fmt, has, live, name, onState, post, put, svg, whileOn } from "./core.js";
 import { fillLegend, minus } from "./chart.js";
+import { openPlan } from "./optimize.js";
 
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const dbm = (v) => `${minus(v)} dBm`;
@@ -38,12 +39,13 @@ export function mountNeighbours({ section, body }) {
   const next = el("p", "soft");
   const note = el("p", "note");
   const run = button("Scan now", start);
+  const optimize = button("Optimize channels", propose, "quiet");
   const status = el("p", "status");
   status.setAttribute("role", "status");
   const pictures = BANDS.map(newPicture);
   const table = newTable();
   body.append(
-    el("div", "probe-top", el("div", "", advice, heard), el("div", "probe-run", run, next, status)),
+    el("div", "probe-top", el("div", "", advice, heard), el("div", "probe-run", el("div", "both", run, optimize), next, status)),
     note, ...pictures.map((p) => p.element), table.element,
     el("p", "soft hint", "This is heard from where the computer stands that Phoniquiti runs on. In another room it can look "
       + "different, and a network that is too far away for it is missing. The names stay here: they are not saved in the history."));
@@ -56,6 +58,22 @@ export function mountNeighbours({ section, body }) {
     run.setAttribute("aria-disabled", on);
     put(run, on ? "Scanning" : "Scan now");
     if (on) put(status, "Listening on every channel. This takes a few seconds.");
+    judge();
+  }
+
+  /** Without a scan there is nothing to go by. */
+  function judge() {
+    optimize.setAttribute("aria-disabled", String(running || !scan || !has(scan.at)));
+  }
+
+  /** Only shows what would be better. */
+  async function propose() {
+    if (optimize.getAttribute("aria-disabled") === "true") return;
+    try {
+      await openPlan(when);
+    } catch (e) {
+      put(status, e.message);
+    }
   }
 
   async function start() {
@@ -108,6 +126,7 @@ export function mountNeighbours({ section, body }) {
       : "Nothing has been scanned yet.");
     put(note, scan.skipped ? `The scan at ${when(scan.skipped.at)} gave no result. ${scan.skipped.why}` : "");
     table.show(scan.networks);
+    judge();
     draw();
     tick();
     if (scan.running && !running) follow();
@@ -131,7 +150,11 @@ export function mountNeighbours({ section, body }) {
   onState((state) => {
     tick();
     const channels = state.router.radios.map((r) => `${r.band} ${r.channel}`).join();
-    if (channels !== shown) draw();
+    if (channels !== shown) {
+      draw();
+      // The advice depends on where the router is.
+      if (shown) reload();
+    }
     shown = channels;
   });
   whileOn("wifi", 60000, reload);

@@ -90,6 +90,13 @@ pub enum Band {
     G5,
 }
 
+/// "2.4 GHz"
+impl fmt::Display for Band {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(if *self == Band::G24 { "2.4 GHz" } else { "5 GHz" })
+    }
+}
+
 // ---------------------------------------------------------------------------
 // What one poll said
 // ---------------------------------------------------------------------------
@@ -118,6 +125,9 @@ pub struct RouterPoll {
     pub jacks: Vec<(Mac, u8)>,
     /// How busy the air is, for each of the router's Wi-Fi chips.
     pub air: Vec<AirReport>,
+    /// The channels that a chip can be told to use: only those for devices,
+    /// and nothing at all if the script is from before 0.0.0.13.
+    pub channels: Vec<(String, Vec<u16>)>,
     /// `None`: its script is too old to switch anything.
     pub switches: Option<Switches>,
     /// The poll reached its end marker. A cut-off poll is still used, but a
@@ -444,6 +454,9 @@ pub struct RadioView {
     pub chip: String,
     pub band: Option<Band>,
     pub channel: Option<u16>,
+    /// What the router's script can move it to, lowest first. `None`: it
+    /// cannot, or must not.
+    pub channels: Option<Vec<u16>>,
     pub for_devices: bool,
     pub for_satellites: bool,
     /// Percent of the time that the channel is in use, by this network and by
@@ -788,6 +801,8 @@ pub enum EventKind {
     InternetBack,
     /// Somebody pressed a button on the page.
     Action,
+    /// The router took a new Wi-Fi channel because somebody pressed Apply.
+    ChannelChanged,
 }
 
 /// One line of the event log.
@@ -936,12 +951,30 @@ pub enum ActionKind {
     /// Keeps a device out until `Unblock`.
     Block,
     Unblock,
+    /// Moves one band of the router's Wi-Fi to another channel.
+    Channel,
 }
 
 impl ActionKind {
     /// Takes minutes, and shows only in what comes after it.
     pub fn is_reboot(self) -> bool {
         matches!(self, ActionKind::RebootSatellite | ActionKind::RebootRouter)
+    }
+}
+
+/// One band of the router's own Wi-Fi goes from one channel to another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Move {
+    pub band: Band,
+    pub from: u16,
+    pub to: u16,
+}
+
+/// "2.4 GHz from channel 6 to channel 11"
+impl fmt::Display for Move {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} from channel {} to channel {}", self.band, self.from, self.to)
     }
 }
 

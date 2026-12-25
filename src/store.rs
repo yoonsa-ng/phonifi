@@ -337,7 +337,7 @@ impl Store {
         let conn = self.conn();
         let mut q = conn.prepare_cached(
             "SELECT at, kind, mac, text FROM events WHERE at >= ?1 AND (
-                 kind IN ('router_unreachable', 'router_back', 'router_restarted', 'router_hot', 'router_cooled', 'new_device')
+                 kind IN ('router_unreachable', 'router_back', 'router_restarted', 'router_hot', 'router_cooled', 'new_device', 'channel_changed')
                  OR kind IN ('joined', 'left', 'moved') AND mac IN (SELECT mac FROM labels WHERE watched = 1))
              ORDER BY at, id",
         )?;

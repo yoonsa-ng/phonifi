@@ -68,7 +68,9 @@ the memo.
 - **Wi-Fi crowding** — how busy each channel is, how much of that is the
   router itself, and how many other networks it hears
 - **Networks around you** — every Wi-Fi network in reach, drawn on the channels
-  it takes, and which channel would be the quietest for you
+  it takes, and which channel would be the quietest for you. **Optimize
+  channels** shows what it would change and why, and moves the router there if
+  you press Apply; never by itself
 - **Ports** — every jack with its speed, its traffic and who is plugged in, now
   and in the last days; a tired cable that links at 100 Mbit/s stands out
 - **Outage log** — every satellite drop and every internet outage timestamped;
@@ -82,7 +84,8 @@ the memo.
 - **Measured vs. negotiated** — optional scheduled iperf3 tests across
   the backhaul, charted against the rate the radios claim
 - **Safe controls** — reboot a hung satellite from the couch, reboot the
-  router, kick or block a client, switch off a port or the router's lights;
+  router, kick or block a client, switch off a port or the router's lights, move
+  to a quieter channel;
   every action confirm-gated and logged
 - **An experience score** — because a network that ruined your evening
   should have the decency to deduct its own points
@@ -161,7 +164,7 @@ restarts, is in [orbi-sxr80-ssh](https://github.com/yoonsa-ng/orbi-sxr80-ssh).
 
 - The router accepts a short list of commands from Phoniquiti's key: read,
   reboot the router, reboot a satellite, disconnect or block a device, switch
-  its lights or one of its ports. Everything else is refused by the
+  its lights or one of its ports, move its Wi-Fi to another channel. Everything else is refused by the
   [script on the router](router/phoniquiti-gate).
 - Phoniquiti never asks for or stores the router's password.
 - The page has no login. It answers private addresses only, and refuses

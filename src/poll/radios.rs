@@ -30,6 +30,7 @@ pub fn views(poll: &RouterPoll, clients: &[ClientView]) -> Vec<RadioView> {
                 chip: chip.to_string(),
                 band: mhz.map(|mhz| if mhz < 3000 { Band::G24 } else { Band::G5 }),
                 channel: mhz.and_then(channel),
+                channels: poll.channels.iter().find(|(c, _)| c == chip).map(|(_, all)| all.clone()),
                 for_devices: radios().any(|r| r.role == RadioRole::Clients),
                 for_satellites: radios().any(|r| r.role == RadioRole::Backhaul),
                 own_pct: air.and_then(|a| a.own_pct),

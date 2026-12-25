@@ -32,6 +32,7 @@ enum About {
     RouterHot,
     WatchedGone,
     NewDevice,
+    ChannelChanged,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -106,6 +107,10 @@ async fn alerts(State(s): State<AppState>, params: Params) -> Answer {
     }));
     for e in events.iter().filter(|e| e.kind == RouterRestarted) {
         all.push(Alert::new(e.at, About::RouterRestarted, Level::Warning, e.text.clone()));
+    }
+    for e in events.iter().filter(|e| e.kind == ChannelChanged) {
+        let more = Some("Somebody pressed Apply on this page.");
+        all.push(Alert { more, ..Alert::new(e.at, About::ChannelChanged, Level::Info, e.text.clone()) });
     }
     for e in events.iter().filter(|e| e.kind == NewDevice) {
         let mut a = Alert::new(e.at, About::NewDevice, Level::Info, e.text.clone());

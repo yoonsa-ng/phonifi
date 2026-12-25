@@ -83,6 +83,26 @@ fn what_is_switched_off() {
 }
 
 #[test]
+fn what_the_radios_offer() {
+    let expected = [
+        ("wifi1".to_string(), (1..=11).collect::<Vec<u16>>()),
+        ("wifi0".to_string(), vec![36, 40, 44, 48, 52, 56, 60, 64]),
+    ];
+    assert_eq!(normal().channels, expected);
+
+    let read = |text: &str| parse_poll(format!("{text}@@end\n").as_bytes());
+    // A script from before 0.0.0.13 says nothing about it, and that is fine.
+    let old = read("");
+    assert!(old.channels.is_empty() && !old.problems.iter().any(|p| p.contains("channels")));
+    for bad in ["36 x", "0 1", "5180", "-1", "36;40"] {
+        let p = read(&format!("@@channels wifi0\n{bad}\n"));
+        assert!(p.channels.is_empty() && p.problems.iter().any(|p| p.contains("channels")), "{bad}");
+    }
+    let twice = read("@@channels wifi0\n36 36\n@@channels wifi0\n40\n@@channels wifi1\n\n");
+    assert_eq!(twice.channels, [("wifi0".to_string(), vec![36])]);
+}
+
+#[test]
 fn how_busy_the_air_is() {
     let air = |chip: &str, own, others, networks| AirReport {
         chip: chip.into(),

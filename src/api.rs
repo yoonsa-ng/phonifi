@@ -114,6 +114,7 @@ fn web_page() -> Router<AppState> {
         "/internet.js", JS, "internet.js";
         "/linespeed.js", JS, "linespeed.js";
         "/neighbours.js", JS, "neighbours.js";
+        "/optimize.js", JS, "optimize.js";
         "/probes.css", CSS, "probes.css";
         "/router.js", JS, "router.js";
         "/timeline.js", JS, "timeline.js";

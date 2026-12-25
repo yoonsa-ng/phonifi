@@ -36,8 +36,14 @@ const AROUND: [Around; 22] = [
     (Some("Birch Lane 7"), 165, 20, 165, -82, Security::Wpa2),
 ];
 
-/// The same moment always gives the same picture.
-pub fn made_up(at: Ts) -> Scan {
+/// The same moment always gives the same picture, with the router where
+/// `radios` has it.
+pub fn made_up(at: Ts, radios: &[RadioView]) -> Scan {
+    let on = |band, usual: u32| {
+        let radio = radios.iter().find(|r| r.band == Some(band) && r.for_devices);
+        radio.and_then(|r| r.channel).map_or(usual, u32::from)
+    };
+    let (slow, fast) = (on(Band::G24, 11), on(Band::G5, 48));
     let own = |unit: Unit, offset: u8, first: u8, name: Option<&str>, span: (u32, u32, u32), signal_dbm| {
         let base = unit.mac().0;
         let (main, width_mhz, middle) = span;
@@ -54,8 +60,8 @@ pub fn made_up(at: Ts) -> Scan {
         }
     };
     let mut networks = vec![
-        own(Unit::Router, 1, 0x06, Some(OWN), (11, 20, 11), -24),
-        own(Unit::Router, 2, 0x06, Some(OWN), (48, 80, 42), -31),
+        own(Unit::Router, 1, 0x06, Some(OWN), (slow, 20, slow), -24),
+        own(Unit::Router, 2, 0x06, Some(OWN), (fast, 80, if fast < 52 { 42 } else { 58 }), -31),
         // Between the router and its satellites: it has no name.
         own(Unit::Router, 3, 0x06, None, (157, 80, 155), -33),
         own(Unit::Upstairs, 1, 0x06, Some(OWN), (11, 20, 11), -49),

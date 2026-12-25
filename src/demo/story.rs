@@ -2,7 +2,7 @@
 
 use super::net::*;
 use crate::control::Order;
-use crate::model::{Mac, SatState, Switch};
+use crate::model::{Band, Mac, SatState, Switch};
 
 /// The story repeats every 30 minutes.
 pub const LOOP: i64 = 30 * MIN;
@@ -151,6 +151,20 @@ impl Story {
             }
         }
         off
+    }
+
+    /// The router's channel for devices. A restart brings the usual one back.
+    pub fn channel(&self, band: Band, t: i64) -> u16 {
+        let usual = if band == Band::G24 { N24.channel } else { AX5.channel };
+        let mut channel = usual;
+        for (at, order) in self.orders.iter().filter(|(at, _)| *at <= t) {
+            match order {
+                Order::Channel(m) if m.band == band => channel = m.to,
+                Order::RebootRouter if at + REBOOT_FROM <= t => channel = usual,
+                _ => {}
+            }
+        }
+        channel
     }
 
     /// `None`: nobody has used them since the router started.

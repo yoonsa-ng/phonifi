@@ -93,6 +93,15 @@ lights = false
 ports = false
 # Keeps a device off the internet and away from everything on the router.
 block = false
+# Moves the router's Wi-Fi to the channels that "Optimize channels" proposes,
+# on the Wi-Fi page. Only when somebody presses Apply, never by itself, and
+# never the link to the satellites.
+channels = false
+# Whether 5 GHz may also go where a router has to make way for radar, such as
+# channels 52 to 64 and 100 to 144. After a change to one of those, 5 GHz is off
+# for about a minute while the router listens for radar, and later it can be
+# sent away at any time.
+dfs_channels = false
 
 # Shown beside the network, and only read. Leave out what you don't have.
 [extras]

@@ -162,6 +162,26 @@ pub fn air(sections: &Sections, problems: &mut Problems) -> Vec<AirReport> {
     air
 }
 
+/// The channels that each Wi-Fi chip can be told to use.
+pub fn channels(sections: &Sections, problems: &mut Problems) -> Vec<(String, Vec<u16>)> {
+    let mut all: Vec<(String, Vec<u16>)> = Vec::new();
+    for section in sections.all("channels").take(MAX_LIST) {
+        let Some(chip) = radio_name(section.arg) else { continue };
+        let numbers = section.body.split_whitespace().take(MAX_LIST);
+        let known = |n: &u16| (1..=177).contains(n);
+        let Some(mut channels) = numbers.map(|n| n.parse().ok().filter(known)).collect::<Option<Vec<u16>>>() else {
+            problems.add("The channels that a radio offers could not be read.");
+            continue;
+        };
+        channels.sort_unstable();
+        channels.dedup();
+        if !channels.is_empty() && !all.iter().any(|(c, _)| c == chip) {
+            all.push((chip.to_string(), channels));
+        }
+    }
+    all
+}
+
 /// `ath0`. A dot marks a VLAN interface, which is not a radio.
 pub fn radio_name(raw: &str) -> Option<&str> {
     let name = raw.split_whitespace().next()?;

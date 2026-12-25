@@ -1,5 +1,5 @@
 #!/bin/sh
-# The only program Phoniquiti's SSH key can run on the router. It accepts ten
+# The only program Phoniquiti's SSH key can run on the router. It accepts eleven
 # requests and refuses everything else; docs/poll-format.md describes them and
 # the text `poll` prints. Written for BusyBox 1.24 ash.
 
@@ -20,6 +20,7 @@ set -fu
 
 x='[0123456789abcdefABCDEF]'
 MAC=$x$x:$x$x:$x$x:$x$x:$x$x:$x$x
+d='[0123456789]'
 
 fail() {
     printf 'error: %s\n' "$1"
@@ -45,11 +46,11 @@ is_ipv4() {
     done
 }
 
-# Sets `normal` and `backhaul` to the names of the radios, `chips` to each chip
-# with its first radio, and prints the topology. The lines hold more than the
-# four fields that may be shown.
+# Sets `normal` and `backhaul` to the names of the radios, `radios` to all of
+# them with their chips, `chips` to each chip with its first radio, and prints
+# the topology. The lines hold more than the four fields that may be shown.
 read_topology() {
-    normal= backhaul= chips= role=
+    normal= backhaul= radios= chips= role=
     [ -r "$ROOT/tmp/wifi_topology" ] || return 0
     while IFS=: read -r role kind wifi ath rest || [ -n "$role" ]; do
         case $role:$kind:$wifi in
@@ -62,6 +63,7 @@ read_topology() {
             NORMAL) normal="$normal $ath" ;;
             BACKHAUL) backhaul="$backhaul $ath" ;;
         esac
+        radios="$radios $wifi=$ath"
         case " $chips" in *" $wifi="*) ;; *) chips="$chips $wifi=$ath" ;; esac
         printf '%s:AP:%s:%s\n' "$role" "$wifi" "$ath"
     done <"$ROOT/tmp/wifi_topology"
@@ -262,16 +264,21 @@ ping_satellite() {
     printf '@@satping %s\n%s' "$1" "$reply"
 }
 
-radio() {
+# Sets `f` to the frequency of radio $1 in GHz, or to nothing.
+frequency() {
     # iwconfig prints the Wi-Fi name before the frequency and the key after it.
     f=$(iwconfig "$1" 2>/dev/null)
     f=${f##*Frequency[:=]}
     f=${f%%[!0-9.]*}
     case $f in
-        [2-7].[0-9] | [2-7].[0-9][0-9] | [2-7].[0-9][0-9][0-9]) f=$f$NL ;;
+        [2-7].[0-9] | [2-7].[0-9][0-9] | [2-7].[0-9][0-9][0-9]) ;;
         *) f= ;;
     esac
-    printf '@@radio %s\n%s@@sta %s\n' "$1" "$f" "$1"
+}
+
+radio() {
+    frequency "$1"
+    printf '@@radio %s\n%s@@sta %s\n' "$1" "$f${f:+$NL}" "$1"
 
     IFS=$NL
     for line in $(wlanconfig "$1" list sta 2>/dev/null); do
@@ -316,6 +323,47 @@ air() {
     # One write, as in ping_satellite. Unquoted, to lose the spaces.
     set -- "$1" $own $others $heard
     [ $# != 4 ] || printf '@@air %s\n%s %s %s\n' "$1" "$2" "$3" "$4"
+}
+
+# Whether the channel of radio $1 may be changed. On 5 GHz never if its chip
+# also carries satellites: that is their link, and the router looks after it
+# itself. On 2.4 GHz they have a spare link on the same chip. Sets `chip`,
+# `links` to the radios for satellites there, and `at` to the channel.
+movable() {
+    chip= links= at=
+    for pair in $radios; do [ "${pair#*=}" != "$1" ] || chip=${pair%=*}; done
+    for pair in $radios; do
+        [ "${pair%=*}" = "$chip" ] || continue
+        case " $backhaul " in *" ${pair#*=} "*) links="$links ${pair#*=}" ;; esac
+    done
+    frequency "$1"
+    mhz=${f#*.}
+    while [ -n "$f" ] && [ "${#mhz}" -lt 3 ]; do mhz=${mhz}0; done
+    mhz=${f%%.*}$mhz
+    case $f in
+        2.4[1-7]*) at=$(((mhz - 2407) / 5)) ;;
+        5.*) [ -z "$links" ] && at=$(((mhz - 5000) / 5)) ;;
+        *) return 1 ;;
+    esac
+}
+
+# Sets `offered` to the channels that radio $1 can use.
+offers() {
+    offered=$(wlanconfig "$1" list chan 2>/dev/null | awk '
+        { for (i = 1; i < NF; i++) if ($i == "Channel" && $(i + 1) !~ /[^0-9]/) printf " %s", $(i + 1) }
+    ')
+    offered=${offered# }
+}
+
+channels() {
+    seen=
+    for r in $normal; do
+        movable "$r" || continue
+        case " $seen " in *" $chip "*) continue ;; esac
+        seen="$seen $chip"
+        offers "$r"
+        [ -z "$offered" ] || printf '@@channels %s\n%s\n' "$chip" "$offered"
+    done
 }
 
 counters() {
@@ -404,6 +452,7 @@ poll() {
     for c in $chips; do air "${c%=*}" "${c#*=}" "$units $satellites" & done
     wait
     plugged
+    channels
     switches
 
     f=$ROOT/tmp/netscan/satellite_attached_dev
@@ -697,6 +746,36 @@ unblock() {
     echo ok
 }
 
+# Moves the devices' radio on band $1 from channel $2 to channel $3. It tells
+# them first, so that they can come along. NETGEAR's own settings stay as they
+# are: after a restart the router is back on the channel it chooses itself.
+change_channel() {
+    read_topology >/dev/null
+    for r in $normal; do
+        movable "$r" || continue
+        case $1:$f in 2.4:2.* | 5:5.*) ;; *) continue ;; esac
+        [ "$at" = "$2" ] || fail "the router is not on this channel any more"
+        offers "$r"
+        case " $offered " in *" $3 "*) ;; *) fail "this radio does not offer this channel" ;; esac
+        for link in $links; do
+            case $(wlanconfig "$link" list sta 2>/dev/null) in
+                *$MAC*) fail "a satellite is connected through this radio right now" ;;
+            esac
+        done
+        # Ten beacons, which is a second.
+        iwpriv "$r" doth_chanswitch "$3" 10 >/dev/null 2>&1 || fail "the router did not take the new channel"
+        for again in 1 2 3 4 5 6 7 8; do
+            sleep 1
+            movable "$r"
+            [ "$at" != "$3" ] || { echo ok; return; }
+        done
+        # Where there could be radar it listens first. The next polls tell.
+        echo waiting
+        return
+    done
+    fail "the router has no such radio"
+}
+
 request=${SSH_ORIGINAL_COMMAND-}
 unset SSH_ORIGINAL_COMMAND
 # Each pattern has to match the whole request, line breaks included.
@@ -711,6 +790,11 @@ case $request in
     "port-on "[123456789]) port_on "${request#port-on }" ;;
     "block "$MAC) block "${request#block }" ;;
     "unblock "$MAC) unblock "${request#unblock }" ;;
+    "channel 2.4 "$d" "[16] | "channel 2.4 "$d$d" "[16] | "channel 2.4 "$d" 11" | "channel 2.4 "$d$d" 11" | \
+        "channel 5 "$d$d" "$d$d | "channel 5 "$d$d" "$d$d$d | "channel 5 "$d$d$d" "$d$d | "channel 5 "$d$d$d" "$d$d$d)
+        set -- $request
+        change_channel "$2" "$3" "$4"
+        ;;
     *)
         echo refused >&2
         exit 2

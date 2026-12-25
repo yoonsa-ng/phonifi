@@ -82,6 +82,7 @@ done
 fake "$T/bin/wlanconfig" <<'E'
 [ "$2 $3" != "list sta" ] || cat "$T/data/sta.$1"
 [ "$2 $3" != "list ap" ] || cat "$T/data/heard.$1"
+[ "$2 $3" != "list chan" ] || cat "$T/data/offer.$1"
 E
 fake "$T/bin/apstats" <<'E'
 [ "$1 $2" != "-s -m" ] || cat "$T/data/ap.$(echo "$3" | tr : -)"
@@ -146,6 +147,12 @@ fake "$T/root/usr/sbin/soapclient" <<'E'
 E
 fake "$T/bin/iwpriv" <<'E'
 [ "$2" != get_maccmd ] || printf '%s      get_maccmd:%s  \n' "$1" "$(cat "$T/data/maccmd.$1")"
+[ "$2" = doth_chanswitch ] || exit 0
+[ ! -e "$T/data/csa-fails" ] || exit 1
+[ ! -e "$T/data/csa-hangs" ] || exit 0
+if [ "$3" -gt 14 ]; then mhz=$((5000 + 5 * $3)); else mhz=$((2407 + 5 * $3)); fi
+# As the router writes it: 5.24, not 5.240.
+echo "$mhz" | sed 's/^\(.\)/\1./; s/0*$//' >"$T/data/radio.$1"
 E
 fake "$T/bin/ledcontrol" </dev/null
 # A bridge filter with a memory: a file of rules for each chain, and its policy.
@@ -240,7 +247,28 @@ all_on() {
         printf '%s \n' "-p IPv4 --ip-proto tcp --ip-dport 14000:15000 -j ACCEPT" \
             "-p IPv4 --ip-proto tcp --ip-sport 14000:15000 -j ACCEPT" "-j GUEST" >"$T/data/eb/$chain"
     done
-    for radio in ath0 ath1 ath11 ath2; do echo 2 >"$T/data/maccmd.$radio"; done
+    for radio in ath0 ath1 ath11 ath2; do
+        echo 2 >"$T/data/maccmd.$radio"
+        section "radio $radio" >"$T/data/radio.$radio"
+    done
+    offer ath1 "$(section 'channels wifi1')"
+    offer ath11 "$(section 'channels wifi1')"
+    offer ath0 "$(section 'channels wifi0')"
+    offer ath2 "100 136 104 140 108 144 112 149 116 153 120 157 124 161 128 165 132"
+}
+
+# offer <radio> <channels>: as wlanconfig lists them, two to a line. A star
+# marks those with radar.
+offer() {
+    echo "$2" | awk '{
+        for (i = 1; i <= NF; i++) {
+            mhz = $i > 14 ? 5000 + 5 * $i : 2407 + 5 * $i
+            printf "Channel %3d : %d %s Mhz 11na C CU V VU V80- 42 H HU H80- 42     ", $i, mhz, ($i > 48 && $i < 149 ? "*~" : "  ")
+            if (i % 2 == 0 || i == NF) print ""
+        }
+        print ""
+        print "V80_80 capable. Pri20: Any V80 pri20 above."
+    }' >"$T/data/offer.$1"
 }
 
 # What the sample poll says is switched off.
@@ -632,6 +660,31 @@ unblock all
 unblock -F
 unblock $phone;reboot
 unblock $phone $phone
+channel
+channel 2.4
+channel 2.4 6
+channel 2.4 11 7
+channel 2.4 11 12
+channel 2.4 11 16
+channel 2.4 11 1 6
+channel 2.4 11 [16]
+channel 2.4 011 6
+channel 2.4 11 *
+channel 2.4 11 36
+channel 2x4 11 6
+channel 2.4  11 6
+channel 2.4 11 6;reboot
+channel 2.4 \$(reboot) 6
+channel 5 48
+channel 5 48 5
+channel 5 48 5200
+channel 5 48 -36
+channel 5 48 36 80
+channel 5 48 36;reboot
+channel 5 ath0 36
+channel 6 48 36
+channel wifi2 157 149
+Channel 5 48 36
 ebtables -F
 config get satellite1
 soapclient -a 192.168.50.24 -p 80 -m $sat -s ResetToDefault
@@ -643,6 +696,7 @@ E
     for request in " poll" "poll " "reboot-satellite " "reboot-satellite $sat " "reboot-satellite $sat$TAB" \
         "poll${NL}reboot" "${NL}poll" "poll$NL" "lights on$NL" "lights off " "port-off 2$NL" "port-off 2${NL}3" "port-on 2 " \
         "block $phone " "block $phone$NL" "block $phone${NL}reboot" "block ${NL}$phone" "unblock $phone$NL" " unblock $phone" \
+        "channel 2.4 11 6 " "channel 2.4 11 6$NL" "channel 5 48 52${NL}reboot" "channel 5${TAB}48 52" "channel 5 48 $NL 52" \
         "reboot-satellite $sat${NL}-s ResetToDefault" "reboot-satellite $sat$NL" "kick $phone${NL}reboot" "kick ${NL}$phone" "poll$(printf '\r')" "-c reboot"; do
         refused "$request"
     done
@@ -970,6 +1024,74 @@ test_block_oddities() {
     connection=
 }
 
+moves() { grep doth "$T/log" | tr '\n' ,; }
+offers() { part channels | tr '\n' ,; }
+
+test_channel() {
+    normal_router
+    for request in "2.4 11 6 ath1 2.437" "2.4 6 1 ath1 2.412" "2.4 1 11 ath1 2.462" "5 48 52 ath0 5.26" "5 52 36 ath0 5.18"; do
+        set -- $request
+        run "channel $1 $2 $3"
+        is "channel $1 $2 $3" "$code/$(out)/$(cat "$T/err")/$(cat "$T/data/radio.$4")" "0/ok//$5"
+        is "calls for channel $1 $2 $3" "$(grep -E "^($CHANGES)" "$T/log")" "iwpriv <$4> <doth_chanswitch> <$3> <10>"
+    done
+    normal_router
+    because "channel 2.4 6 1" "the router is not on this channel any more"
+    because "channel 2.4 1 11" "the router is not on this channel any more"
+    because "channel 5 36 52" "the router is not on this channel any more"
+    # The link to the satellites is on channel 157.
+    because "channel 5 157 149" "the router is not on this channel any more"
+    for to in 157 149 100 37 048 00; do because "channel 5 48 $to" "this radio does not offer this channel"; done
+    offer ath1 "1 2 3 4 5 6 7 8 9 10"
+    run "channel 2.4 11 6"
+    is "what is offered" "$code/$(out)" "0/ok"
+    normal_router
+    offer ath1 "6 11"
+    because "channel 2.4 11 1" "this radio does not offer this channel"
+    : >"$T/data/offer.ath1"
+    because "channel 2.4 11 6" "this radio does not offer this channel"
+
+    # A satellite that lost its own link can be on 2.4 GHz.
+    normal_router
+    cp "$T/data/sta.ath11" "$T/data/before"
+    cp "$T/data/sta.ath2" "$T/data/sta.ath11"
+    because "channel 2.4 11 6" "a satellite is connected through this radio right now"
+    run "channel 5 48 52"
+    is "the other radio" "$code/$(out)/$(moves)" "0/ok/iwpriv <ath0> <doth_chanswitch> <52> <10>,"
+    cp "$T/data/before" "$T/data/sta.ath11"
+
+    # On 5 GHz, a chip with satellites on it is theirs, whatever else it does.
+    normal_router
+    echo "BACKHAUL:AP:wifi0:ath01:x" >>"$T/root/tmp/wifi_topology"
+    because "channel 5 48 52" "the router has no such radio"
+    run poll
+    is "nor is it offered" "$(offers)" "@@channels wifi1,$(section 'channels wifi1'),"
+    normal_router
+    echo "NORMAL:AP:wifi2:ath21:x" >>"$T/root/tmp/wifi_topology"
+    cp "$T/data/radio.ath2" "$T/data/radio.ath21"
+    cp "$T/data/offer.ath2" "$T/data/offer.ath21"
+    because "channel 5 157 149" "the router is not on this channel any more"
+    run poll
+    is "the satellites' chip is not offered" "$(offers | grep -c wifi2)" 0
+    rm "$T/data/radio.ath21" "$T/data/offer.ath21"
+
+    # What can go wrong.
+    normal_router
+    : >"$T/data/csa-fails"
+    run "channel 5 48 52"
+    is "the radio refuses" "$code/$(out)/$(cat "$T/err")" "1/error: the router did not take the new channel/"
+    rm "$T/data/csa-fails"
+    : >"$T/data/csa-hangs"
+    run "channel 5 48 52"
+    is "no sign of the new channel" "$code/$(out)/$(cat "$T/err")/$(moves)" "0/waiting//iwpriv <ath0> <doth_chanswitch> <52> <10>,"
+    rm "$T/data/csa-hangs" "$T/root/tmp/wifi_topology"
+    because "channel 5 48 52" "the router has no such radio"
+    normal_router
+    : >"$T/data/radio.ath0"
+    because "channel 5 48 52" "the router has no such radio"
+    normal_router
+}
+
 # ---------------------------------------------------------------------------
 # Actions
 # ---------------------------------------------------------------------------
@@ -1020,6 +1142,7 @@ for shell in sh dash "busybox sh"; do
     test_caller
     test_block
     test_block_oddities
+    test_channel
     test_actions
     echo "$shell: $((passed - before)) checks passed, $refusals requests refused"
 done

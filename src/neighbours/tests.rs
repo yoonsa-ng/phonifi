@@ -161,12 +161,12 @@ fn whose_is_it() {
 
 #[test]
 fn the_demo() {
-    let scan = demo::made_up(1_768_440_030);
-    assert_eq!(scan, demo::made_up(1_768_440_030));
+    let scan = demo::made_up(1_768_440_030, &[]);
+    assert_eq!(scan, demo::made_up(1_768_440_030, &[]));
     assert_eq!(fit(scan.clone()), Some(scan.clone()));
     let snapshot = live().borrow().clone();
     let all = shown(&scan, &snapshot.satellites);
     assert_eq!(all.iter().filter(|n| n.own).count(), 6);
-    let advice = advice::advice(&all, &snapshot.router.radios).unwrap();
+    let advice = advice::on_2g(&all, &snapshot.router.radios).unwrap();
     assert_eq!((advice.present, advice.best), (Some(11), 1), "{}", advice.text);
 }

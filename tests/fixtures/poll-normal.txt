@@ -98,6 +98,10 @@ chainmask (NSS)                 tx(4) rx(4)
 12 5 0
 @@jacks
 00:00:5e:00:53:42 3
+@@channels wifi1
+1 7 2 8 3 9 4 10 5 11 6
+@@channels wifi0
+36 52 40 56 44 60 48 64
 @@switches
 lights off
 port 5 off
