@@ -109,7 +109,7 @@ function newRow(mac) {
     seen: el("span", "about", "observed"),
   };
   r.isPrivate.title = PRIVATE;
-  r.seen.title = "The router does not say, so this is how long Phoniquiti has seen it";
+  r.seen.title = "The router does not say, so this is how long PhoniFi has seen it";
   r.open = button(r.name, () => openDevice(mac), "open");
   const who = el("div", "who", el("div", "", r.open, r.isNew, r.isPrivate, r.about, r.explain), r.know);
   r.flow = el("span", "flow", r.to, " ", r.from, el("span", "unit", " Mbps"));

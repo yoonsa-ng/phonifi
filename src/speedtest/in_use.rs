@@ -17,7 +17,7 @@ pub async fn reason(ports: &[u16], tables: &[PathBuf], is: &str, what: &str) -> 
     let (ports, tables) = (ports.to_vec(), tables.to_vec());
     let port = tokio::task::spawn_blocking(move || port_in_use(&ports, &tables)).await.ok()??;
     Some(format!(
-        "Another device {is} using port {port} on the machine Phoniquiti runs on, and a {what} could disturb it."
+        "Another device {is} using port {port} on the machine PhoniFi runs on, and a {what} could disturb it."
     ))
 }
 

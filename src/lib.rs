@@ -1,4 +1,4 @@
-//! Phoniquiti: a dashboard for the NETGEAR Orbi Pro WiFi 6 (SXK80).
+//! PhoniFi: a dashboard for the NETGEAR Orbi Pro WiFi 6 (SXK80).
 //!
 //! ```text
 //! Source ──raw poll──> parse ──RouterPoll──> poll::Engine ──Snapshot──> api

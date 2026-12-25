@@ -23,7 +23,7 @@ pub trait History: Send + Sync {
     /// new until acknowledged. Returns what is known about each.
     fn note_devices(&self, now: Ts, present: &[Mac]) -> anyhow::Result<HashMap<Mac, DeviceMemory>>;
 
-    /// What Phoniquiti itself calls these devices, for when they are away.
+    /// What PhoniFi itself calls these devices, for when they are away.
     fn remember_names(&self, _named: &[(Mac, String, Option<Kind>)]) -> anyhow::Result<()> {
         Ok(())
     }
@@ -33,7 +33,7 @@ pub trait History: Send + Sync {
         Ok(())
     }
 
-    /// What `save_here` was told, unless Phoniquiti was off for so long that
+    /// What `save_here` was told, unless PhoniFi was off for so long that
     /// it means nothing any more.
     fn here(&self, _now: Ts) -> anyhow::Result<HashMap<Mac, Here>> {
         Ok(HashMap::new())

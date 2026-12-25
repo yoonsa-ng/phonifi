@@ -96,7 +96,7 @@ struct Satellite {
     book: OutageBook,
     minutes: Minutes,
     backhaul: Option<BackhaulView>,
-    /// Phoniquiti has just started, or has not reached the router for a while,
+    /// PhoniFi has just started, or has not reached the router for a while,
     /// and the router's log has not been read since.
     unwatched: bool,
     /// Its devices cannot be connected, whatever the router's list says.

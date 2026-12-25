@@ -32,7 +32,7 @@ const OUTCOMES = {
   no_response: ["No response", "warning"],
 };
 const EVERY_MS = 5000;
-/** Phoniquiti gives up on a reboot after this. */
+/** PhoniFi gives up on a reboot after this. */
 const REBOOT_S = 600;
 /** For this long the button itself says how its last press ended. */
 const RECENT_S = 600;
@@ -102,8 +102,8 @@ export const buttonsKnown = () => Boolean(known || trouble);
 /** Why lights, ports or blocking do not work here, or "" if they do. */
 export function whyNoSwitch(setting) {
   if (!known) return trouble || LOADING;
-  if (known.needs_script) return "The router needs the newer script that came with this version of Phoniquiti.";
-  return known.enabled[setting] ? "" : `Turned off in Phoniquiti's settings: ${setting} under [controls].`;
+  if (known.needs_script) return "The router needs the newer script that came with this version of PhoniFi.";
+  return known.enabled[setting] ? "" : `Turned off in PhoniFi's settings: ${setting} under [controls].`;
 }
 
 /** Why no channel can be changed here, or "" if it can. */
@@ -111,9 +111,9 @@ export function whyNoChannels() {
   if (!known) return trouble || LOADING;
   if (live.stale) return "The router cannot be reached, so nothing can be sent.";
   if (!live.state.router.radios.some((r) => r.channels)) {
-    return "Applying needs the router update: the newer script that came with this version of Phoniquiti.";
+    return "Applying needs the router update: the newer script that came with this version of PhoniFi.";
   }
-  if (!known.enabled.channels) return "Applying is turned off in Phoniquiti's settings: channels under [controls].";
+  if (!known.enabled.channels) return "Applying is turned off in PhoniFi's settings: channels under [controls].";
   return routerReboot() ? "The router is rebooting." : "";
 }
 
@@ -285,7 +285,7 @@ function condition(kind, target) {
   const off = (...text) => ({ off: true, text: text.filter(Boolean).join(" ") });
   if (!known) return off(trouble || LOADING);
   if (KINDS[kind].setting) return switchCondition(kind, target, off);
-  if (!known.enabled[kind]) return off(`Turned off in Phoniquiti's settings: ${kind} under [controls].`);
+  if (!known.enabled[kind]) return off(`Turned off in PhoniFi's settings: ${kind} under [controls].`);
 
   const last = lately(newest([kind], target));
   const reboot = routerReboot();
@@ -321,7 +321,7 @@ function switchCondition(kind, target, off) {
     const should = `${setting === "lights" ? "They" : "This"} should be ${kind === "unblock" ? "blocked" : "off"}`;
     text = why
       ? `${should}, but the router has forgotten it. ${why}`
-      : `${should}, but the router has forgotten it. Phoniquiti does it again by itself.`;
+      : `${should}, but the router has forgotten it. PhoniFi does it again by itself.`;
   }
   return { off: false, text };
 }
@@ -346,7 +346,7 @@ function lately(a) {
 // ---------------------------------------------------------------------------
 
 const LOSE_THIS = "If you are using this page through that cable, you lose it too.";
-const AFTER_RESTART = "A restart of the router ends this. Phoniquiti then does it again by itself, a few minutes later.";
+const AFTER_RESTART = "A restart of the router ends this. PhoniFi then does it again by itself, a few minutes later.";
 
 /** A private address: its owner can change it at any time. */
 const isPrivate = (mac) => (parseInt(mac.slice(0, 2), 16) & 2) !== 0;
@@ -373,7 +373,7 @@ function switchConsequences(kind, target) {
     return [
       there.length
         ? el("p", "", ...listed(there.map((c) => c.name)), ` ${is} plugged in there, and ${go} offline until the port is switched on again.`)
-        : el("p", "", "Phoniquiti sees nothing plugged in there right now. What you plug in later stays offline."),
+        : el("p", "", "PhoniFi sees nothing plugged in there right now. What you plug in later stays offline."),
       there.length > 0 && el("p", "", LOSE_THIS),
       el("p", "", AFTER_RESTART),
     ];

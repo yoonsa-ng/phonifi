@@ -108,7 +108,7 @@ function mountNow({ body }) {
     const [label, kind] = !has(answers) ? ["Not known", ""] : answers ? ["Works", "good"] : ["Out", "critical"];
     if (mark.textContent !== label) mark.replaceChildren(chip(label, kind));
     const since = i && has(i.since) ? `since ${fmt.dateTime(i.since)}` : "";
-    if (!i) put(words, "This is what the router says. Phoniquiti's own check is off or has not started yet.");
+    if (!i) put(words, "This is what the router says. PhoniFi's own check is off or has not started yet.");
     else if (i.answers) put(words, since ? `It answers, without a break ${since}.` : "It answers.");
     else put(words, `${FAULTS[i.fault].text} It has been out ${since}.`);
     put(tiles["Answers in"], i && has(i.ms) ? ms(i.ms) : "–");
@@ -151,9 +151,9 @@ function mountNow({ body }) {
     show(today, all) {
       strips.hidden = !today.enabled;
       put(about, today.enabled
-        ? `Checked every ${today.every_s} s from the computer that Phoniquiti runs on. If that one is on the router by `
+        ? `Checked every ${today.every_s} s from the computer that PhoniFi runs on. If that one is on the router by `
           + "cable, no satellite can be to blame for what is red here."
-        : "Phoniquiti's own check is off: check under [internet] in its settings.");
+        : "PhoniFi's own check is off: check under [internet] in its settings.");
       const out = (d) => (d.summary.watched_s ? (d.summary.out_s ? fmt.duration(d.summary.out_s) : "never") : "–");
       put(tiles["Out in the last 24 hours"], out(today));
       put(tiles[`Out in the last ${DAYS} days`], out(all));

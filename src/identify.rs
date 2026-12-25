@@ -1,7 +1,7 @@
 //! What a device is: a phone, a printer, a lamp.
 //!
 //! The router has its own idea, but it takes a Mac mini for a laptop and a
-//! soundbar for a TV, so Phoniquiti does not use it. It goes by what the
+//! soundbar for a TV, so PhoniFi does not use it. It goes by what the
 //! device says about itself, by its name and by who made its network part, in
 //! that order. Whatever stays unclear stays open. The owner has the last word.
 

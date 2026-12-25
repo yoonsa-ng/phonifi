@@ -51,7 +51,7 @@ impl Checks {
 pub struct Tracker {
     pub state: SatState,
     pub since: Option<Ts>,
-    /// Whether Phoniquiti saw it begin.
+    /// Whether PhoniFi saw it begin.
     seen: bool,
     pub failing: Vec<Check>,
     /// A different state, seen by the last poll only.
@@ -65,7 +65,7 @@ pub struct Change {
     /// `Unknown` only at the start; a time without the router is skipped.
     pub from: SatState,
     pub from_since: Option<Ts>,
-    /// `false`: it was already so when Phoniquiti first looked.
+    /// `false`: it was already so when PhoniFi first looked.
     pub from_seen: bool,
     pub to: SatState,
     /// The first of the two polls.
@@ -161,7 +161,7 @@ pub enum Turn {
 
 /// Keeps one satellite's newest outage, and saves it as it develops.
 ///
-/// Two sources: the polls, which see every kind of outage while Phoniquiti
+/// Two sources: the polls, which see every kind of outage while PhoniFi
 /// runs, and the router's log, which has the exact times of lost links and
 /// remembers those that nobody was watching.
 #[derive(Debug)]
@@ -556,7 +556,7 @@ mod tests {
         w.book.follow(w.now, Down, Some(T + 110), &[], &w.store);
         assert_eq!(w.outages(), [(110, false)]);
 
-        // Phoniquiti restarts after the button was pressed, and only the
+        // PhoniFi restarts after the button was pressed, and only the
         // router's log knows that the link had been lost long before.
         let mut w = World::new();
         w.log = vec![(T - 400, None)];
@@ -608,7 +608,7 @@ mod tests {
         w.sees(Up, 1000);
         assert_eq!(w.outages(), [(500, true)]);
 
-        // Phoniquiti restarted in the meantime.
+        // PhoniFi restarted in the meantime.
         let mut w = World::new();
         w.sees(Up, 100);
         w.reboot_router(101);

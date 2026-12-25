@@ -1,6 +1,6 @@
 //! Which Wi-Fi networks are around, and where they stand: a picture of the air
 //! that the router itself does not give. The listening is the helper's job, see
-//! `src/probe.rs`, with the Wi-Fi card of the computer Phoniquiti runs on.
+//! `src/probe.rs`, with the Wi-Fi card of the computer PhoniFi runs on.
 //!
 //! The names of the neighbours' networks are nobody's business: the last scan
 //! is kept in memory and in the helper's own file, never in the history or the
@@ -147,8 +147,8 @@ impl Neighbours {
     fn sentence(&self, trouble: Trouble) -> String {
         let card = &self.config.interface;
         match trouble {
-            Trouble::NoProgram => "The program iw is not installed on the machine Phoniquiti runs on.".into(),
-            Trouble::NoInterface => format!("The machine Phoniquiti runs on has no Wi-Fi card called {card}."),
+            Trouble::NoProgram => "The program iw is not installed on the machine PhoniFi runs on.".into(),
+            Trouble::NoInterface => format!("The machine PhoniFi runs on has no Wi-Fi card called {card}."),
             Trouble::TurnedOff => format!("The Wi-Fi card {card} is turned off."),
             Trouble::NotAllowed => format!("The helper for the Wi-Fi scan may not use the card {card}."),
             Trouble::Busy => format!("The Wi-Fi card {card} was busy with something else."),
@@ -256,7 +256,7 @@ async fn run(State(s): State<AppState>, body: Bytes) -> Result<(StatusCode, Json
     }
     let conflict = |why: String| Refusal::new(StatusCode::CONFLICT, why);
     let neighbours = s.probes.neighbours.clone();
-    let neighbours = neighbours.ok_or_else(|| conflict("There is no Wi-Fi scan in Phoniquiti's settings.".into()))?;
+    let neighbours = neighbours.ok_or_else(|| conflict("There is no Wi-Fi scan in PhoniFi's settings.".into()))?;
     let slot = neighbours.begin(true).await.map_err(|no| match no {
         No::AlreadyRunning => conflict("A scan is already running.".into()),
         No::Because(why) => conflict(why),

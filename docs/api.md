@@ -78,11 +78,11 @@ known data and must be shown greyed out, with `freshness.error`.
   `rx_mbps` of a wired device are that jack's speed; behind a switch, several
   devices share it.
 - `connected_s` is what the router or the satellite reports, and they do that
-  for Wi-Fi only. `here` is what Phoniquiti saw by itself: connected `since`
+  for Wi-Fi only. `here` is what PhoniFi saw by itself: connected `since`
   then, or, if `witnessed` is false, at least since then, because the device was
   there when the watching began.
 - `router.internet` is the router's word: it has a route to somewhere.
-  `internet` is Phoniquiti's own check, or null if it is off or has not
+  `internet` is PhoniFi's own check, or null if it is off or has not
   finished once. `fault`: `router` (it does not answer), `cable` (nothing on
   its internet jack), `provider` (everything up to there works).
 - `ports`: `to_mbps` leaves the router through that jack. `link_mbps` is null
@@ -102,7 +102,7 @@ known data and must be shown greyed out, with `freshness.error`.
   is null then, too.
 - `wanted_off`: what the owner switched off here. It can differ from the
   router's own word for a while: a restart of the router ends everything, and
-  Phoniquiti then does it again.
+  PhoniFi then does it again.
 - `blocked`: everybody who is kept out or should be, connected or not.
   `in_place` is the router's word, null if it does not say. `wanted` is the
   owner's; if it is false, somebody else blocked the device, and `since` is
@@ -251,7 +251,7 @@ false without `[internet_speed]` in the settings; then the rest is null, false
 or empty. `next_at` is null if only the button starts a test.
 
 ### `GET /api/neighbours`
-The last scan of the Wi-Fi networks around the computer Phoniquiti runs on.
+The last scan of the Wi-Fi networks around the computer PhoniFi runs on.
 
 ```json
 {"enabled": true, "running": false, "every_minutes": 60, "next_at": 1768443600,
@@ -395,7 +395,7 @@ Bodies, answered like the ones above:
 `404` for a jack the router does not have or a device never seen; the device
 need not be connected. `409` for the jack to the internet, for a satellite, and
 for what is so already. The router's script refuses more, because only it knows
-where Phoniquiti's own computer is connected; that shows as `failed` in the
+where PhoniFi's own computer is connected; that shows as `failed` in the
 list.
 
 What is switched off or blocked is remembered. If the router forgets it, it is

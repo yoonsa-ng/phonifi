@@ -306,7 +306,7 @@ fn joining_and_leaving() {
     w.poll.stations.push(station("ath0", phone(0x31)));
     w.poll.leases = vec![Lease { mac: phone(0x31), ip: "192.168.50.31".into(), name: Some("Blue phone".into()) }];
     w.step();
-    assert_eq!(w.events(), NONE, "who was there before Phoniquiti has not joined");
+    assert_eq!(w.events(), NONE, "who was there before PhoniFi has not joined");
     w.poll.stations.pop();
     w.steps(2);
     w.poll.stations.push(station("ath0", phone(0x31)));

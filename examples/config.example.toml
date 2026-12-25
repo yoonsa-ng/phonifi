@@ -1,4 +1,4 @@
-# Phoniquiti settings. Copy to /etc/phoniquiti/config.toml and edit.
+# PhoniFi settings. Copy to /etc/phoniquiti/config.toml and edit.
 
 aliases_file = "/etc/phoniquiti/aliases.json"
 
@@ -22,7 +22,7 @@ allow_hosts = []
 database = "/var/lib/phoniquiti/phoniquiti.db"
 keep_days = 30
 
-# A wired, always-on device connected to the satellite. Without it Phoniquiti
+# A wired, always-on device connected to the satellite. Without it PhoniFi
 # cannot tell a hung satellite from one that merely ignores pings.
 [canary]
 host = "192.168.1.50"
@@ -45,7 +45,7 @@ wired_limit_mbps = 940
 # container with its own network is not seen.
 skip_while_in_use = []
 
-# Whether the internet answers, and how fast: Phoniquiti opens a connection to
+# Whether the internet answers, and how fast: PhoniFi opens a connection to
 # one of these addresses and closes it again, without sending anything. Leave
 # the section out and only the router's own word is shown. Other addresses must
 # be allowed in the service file as well, see IPAddressAllow there.
@@ -71,7 +71,7 @@ skip_while_in_use = []
 
 # Listens for the Wi-Fi networks around you with this machine's own Wi-Fi, to
 # show which channels are full. The machine should be on your Wi-Fi (it may use
-# a cable as well): that is how Phoniquiti knows which networks are yours. While
+# a cable as well): that is how PhoniFi knows which networks are yours. While
 # it listens, for about 8 seconds, its Wi-Fi is slow. It needs a helper beside
 # the service and the program iw, see docs/setup.md.
 [neighbours]
@@ -105,13 +105,13 @@ dfs_channels = false
 
 # Shown beside the network, and only read. Leave out what you don't have.
 [extras]
-# Temperature, memory and disk of the computer Phoniquiti runs on.
+# Temperature, memory and disk of the computer PhoniFi runs on.
 host = false
 # A 3D printer with Klipper. Moonraker's own answer is understood, and so is a
 # plain {"state", "progress", "eta_seconds", "filename"}.
 # printer_status_url = "http://192.168.1.60/printer/objects/query?print_stats&display_status"
 
-# To tell a TV from a laptop, Phoniquiti asks all devices every five minutes
+# To tell a TV from a laptop, PhoniFi asks all devices every five minutes
 # what they are, like a phone that looks for a printer. Without it, only names
 # and addresses say something. Give a device its real name and type on the page.
 [identify]

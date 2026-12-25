@@ -38,7 +38,7 @@ function newRow({ mac, name: called }) {
       const client = live.state.clients.find((c) => c.mac === b.mac);
       put(about, [
         b.name !== b.mac && b.mac,
-        has(b.since) ? `Since ${fmt.dateTime(b.since)}` : "Not blocked by this Phoniquiti",
+        has(b.since) ? `Since ${fmt.dateTime(b.since)}` : "Not blocked by this PhoniFi",
         client && b.in_place && `Still on ${client.satellite ? placeOf(client) : "the router"}`,
       ].filter(Boolean).join(" · "));
     },

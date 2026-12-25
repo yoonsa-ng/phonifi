@@ -1,5 +1,5 @@
 [Unit]
-Description=Phoniquiti's helper: one internet speed test
+Description=PhoniFi's helper: one internet speed test
 # Without a request it was only the folder that came or went.
 ConditionPathExists=/run/phoniquiti/speed.ask
 StartLimitIntervalSec=0

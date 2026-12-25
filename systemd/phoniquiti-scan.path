@@ -1,7 +1,7 @@
 # The dashboard may not give orders to a Wi-Fi card, so it asks for a scan by
 # writing this file. That starts phoniquiti-scan.service.
 [Unit]
-Description=Requests from Phoniquiti for a Wi-Fi scan
+Description=Requests from PhoniFi for a Wi-Fi scan
 
 [Path]
 PathChanged=/run/phoniquiti/scan.ask

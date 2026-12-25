@@ -47,7 +47,7 @@ export function mountNeighbours({ section, body }) {
   body.append(
     el("div", "probe-top", el("div", "", advice, heard), el("div", "probe-run", el("div", "both", run, optimize), next, status)),
     note, ...pictures.map((p) => p.element), table.element,
-    el("p", "soft hint", "This is heard from where the computer stands that Phoniquiti runs on. In another room it can look "
+    el("p", "soft hint", "This is heard from where the computer stands that PhoniFi runs on. In another room it can look "
       + "different, and a network that is too far away for it is missing. The names stay here: they are not saved in the history."));
 
   let scan = null;

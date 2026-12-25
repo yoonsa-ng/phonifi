@@ -49,7 +49,7 @@ They work on the invented network, and only there:
 - **Switch the lights off**: the page says so. There is nothing else to see.
 - **Optimize channels**: the invented router moves at once, and nobody drops out.
 
-A restart of the invented router ends the last four. Phoniquiti does them again a
+A restart of the invented router ends the last four. PhoniFi does them again a
 few minutes later, except for the channels.
 
 The demo's router refuses what a real one would, for example to reboot a

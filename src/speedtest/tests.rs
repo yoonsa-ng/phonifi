@@ -301,7 +301,7 @@ async fn one_at_a_time() {
     }
     assert!(s.course().running);
     alive(&file).await;
-    // Phoniquiti stops: the program ends with it, and the place is free.
+    // PhoniFi stops: the program ends with it, and the place is free.
     drop(first);
     assert!(is_dead(&file).await && !s.course().running);
     assert!(refusal(&s, true).await.contains("not installed"));

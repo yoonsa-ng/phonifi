@@ -1,15 +1,16 @@
 # Setup
 
 The examples use `192.168.1.1` for the router. Run the commands on the Linux
-machine that will run Phoniquiti, in a copy of this repository, unless a step
-says otherwise.
+machine that will run PhoniFi, in a copy of this repository, unless a step
+says otherwise. The program, its user and its folders are called `phoniquiti`,
+the first name of this project.
 
 ## 1. SSH on the router
 
 Follow [orbi-sxr80-ssh](https://github.com/yoonsa-ng/orbi-sxr80-ssh) until
 `ssh root@192.168.1.1` logs in from this machine.
 
-## 2. A user and a key for Phoniquiti
+## 2. A user and a key for PhoniFi
 
 ```sh
 sudo useradd --system --home-dir /var/lib/phoniquiti --shell /usr/sbin/nologin phoniquiti
@@ -50,7 +51,7 @@ orbi-sxr80-ssh describes, and write it as described there:
 - `usr/sbin/phoniquiti-gate`: the script, unchanged
 - `authorized_keys`: your present keys, plus the line you just added
 
-Without that, Phoniquiti says after a restart that the router cannot be
+Without that, PhoniFi says after a restart that the router cannot be
 reached, until you repeat this step.
 
 Coming from an older version, put the new script on the router too. An old one
@@ -94,11 +95,11 @@ fails.
 **Speed test.** Install `iperf3` on this machine, and run `iperf3 --server` on
 a wired device behind the satellite. Name that device under `[speedtest]`.
 
-**Internet speed and the networks around you.** Phoniquiti's own service may
+**Internet speed and the networks around you.** PhoniFi's own service may
 not use the internet, and may not give orders to a Wi-Fi card. Two small helpers
 do that, each in a cage of its own: they cannot see the router's key, the
 settings or the history. The first may use the internet but nothing at home, the
-second only the Wi-Fi card. They run only when Phoniquiti asks.
+second only the Wi-Fi card. They run only when PhoniFi asks.
 
 ```sh
 sudo apt install curl iw
@@ -124,7 +125,7 @@ sudo systemctl edit phoniquiti
 IPAddressAllow=100.64.0.0/10
 ```
 
-**Other addresses for the internet check.** Phoniquiti knocks on 1.1.1.1 and
+**Other addresses for the internet check.** PhoniFi knocks on 1.1.1.1 and
 8.8.8.8. If you name others under `[internet]`, allow them in the service the
 same way.
 
@@ -133,7 +134,7 @@ blocking and channels need the script on the router that came with this version.
 
 - `lights` switches the router's own lights off, not those of the satellites.
 - `ports` switches the router's jacks off, except the one to the internet, one
-  with a satellite behind it, and the one Phoniquiti's own computer is on.
+  with a satellite behind it, and the one PhoniFi's own computer is on.
 - `block` cuts a device off from the internet and from everything on the
   router. On a satellite it can stay on the Wi-Fi and reach other devices
   there. A phone with a private address comes back with another one.
@@ -143,10 +144,10 @@ blocking and channels need the script on the router that came with this version.
   allows the 5 GHz channels that radar uses, too: the router listens there for
   a minute before it sends, and has to leave if it hears any.
 
-The router forgets all of them when it restarts. Phoniquiti remembers the first
+The router forgets all of them when it restarts. PhoniFi remembers the first
 three and does them again a few minutes later; channels are left to the router.
-To get everything back without it, restart the router while Phoniquiti is off.
+To get everything back without it, restart the router while PhoniFi is off.
 
 **This machine and a 3D printer.** See `[extras]`.
 
-Restart Phoniquiti after a change: `sudo systemctl restart phoniquiti`.
+Restart PhoniFi after a change: `sudo systemctl restart phoniquiti`.

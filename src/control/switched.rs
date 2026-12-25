@@ -293,7 +293,7 @@ mod tests {
                 ("then 2", true, true),
                 ("The owner's", false, true),
                 ("then 4", false, true),
-                // Not by Phoniquiti, or by one that lost its history.
+                // Not by PhoniFi, or by one that lost its history.
                 (unknown.as_str(), false, false),
             ]
         );

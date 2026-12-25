@@ -265,7 +265,7 @@ fn a_restart_during_a_drop_that_the_log_saw_end() {
     w.until(T0 + 6000);
     assert_eq!(w.outages(), expected);
 
-    // The same, but it is gone a third time when Phoniquiti returns.
+    // The same, but it is gone a third time when PhoniFi returns.
     w.restart();
     w.down();
     w.poll.link_events.push(lost(T0 + 7001));
@@ -387,7 +387,7 @@ fn only_the_drops_after_the_last_outage_are_new() {
     }
 }
 
-/// An aftershock that came while Phoniquiti was not running, and one whose
+/// An aftershock that came while PhoniFi was not running, and one whose
 /// first drop has left the log.
 #[test]
 fn a_late_aftershock_joins_its_outage() {

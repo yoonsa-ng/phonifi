@@ -276,7 +276,7 @@ fn judge(code: Option<i32>, text: Vec<u8>, complaint: &str) -> Result<Vec<u8>, S
     let bad = |what: &str| Err(SourceError::BadAnswer(what.into()));
     match (code, version(&text)) {
         (Some(0), Some("1")) => Ok(text),
-        (Some(0), Some(_)) => bad("its script and this Phoniquiti are not from the same version"),
+        (Some(0), Some(_)) => bad("its script and this PhoniFi are not from the same version"),
         (Some(0), None) => bad("there is no poll in it"),
         _ => Err(trouble(code, complaint)),
     }

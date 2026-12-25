@@ -44,9 +44,9 @@ impl Lost {
     pub fn sentence(self, job: &str) -> String {
         match self {
             Lost::NoHelper => {
-                format!("The helper for {job} is not installed. The setup guide of Phoniquiti says how to add it.")
+                format!("The helper for {job} is not installed. The setup guide of PhoniFi says how to add it.")
             }
-            Lost::CannotAsk => format!("Phoniquiti could not ask the helper for {job}. The log says why."),
+            Lost::CannotAsk => format!("PhoniFi could not ask the helper for {job}. The log says why."),
             Lost::TooLong => format!("The helper for {job} gave no answer in time. The log may say why."),
             Lost::Nonsense => format!("The helper for {job} gave an answer that made no sense."),
         }

@@ -22,7 +22,7 @@ pub struct RawPoll {
 pub enum SourceError {
     #[error("The router did not answer.")]
     Unreachable,
-    #[error("The router refused Phoniquiti's key. A router reboot removes keys that are not in its boot image.")]
+    #[error("The router refused PhoniFi's key. A router reboot removes keys that are not in its boot image.")]
     KeyRefused,
     #[error("The router's identity changed. Check it before trusting it again.")]
     HostKeyChanged,

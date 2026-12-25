@@ -6,7 +6,7 @@ use crate::model::*;
 const GONE_BY_S: i64 = 180;
 /// And back by then, or nobody waits for it any longer.
 pub const BACK_BY_S: i64 = 600;
-/// After a restart of Phoniquiti the first polls get this long, however old
+/// After a restart of PhoniFi the first polls get this long, however old
 /// the reboot is.
 const FIRST_LOOK_S: i64 = 60;
 /// The start of a link is only as exact as the poll that shows it, and no
@@ -74,7 +74,7 @@ impl Watch {
         } else if self.gone {
             no_response(format!("{} was not back within 10 minutes.", self.name))
         } else {
-            no_response(format!("Phoniquiti could not see whether {} rebooted.", self.name))
+            no_response(format!("PhoniFi could not see whether {} rebooted.", self.name))
         }
     }
 
@@ -90,7 +90,7 @@ impl Watch {
         }
         self.gone |= !router.reachable;
         (now >= self.back_by).then_some(())?;
-        no_response("Phoniquiti could not reach the router again within 10 minutes.".into())
+        no_response("PhoniFi could not reach the router again within 10 minutes.".into())
     }
 }
 
@@ -209,7 +209,7 @@ mod tests {
         }
     }
 
-    /// Phoniquiti did not see it go, but its link is a new one.
+    /// PhoniFi did not see it go, but its link is a new one.
     #[test]
     fn a_new_link_after_a_gap() {
         let mut w = World::new(Scene::Calm);
@@ -297,7 +297,7 @@ mod tests {
         assert_eq!(watch.look(T + 150, &s), Some((Done, None)));
     }
 
-    /// Phoniquiti was off for an hour: it takes a look before it judges.
+    /// PhoniFi was off for an hour: it takes a look before it judges.
     #[test]
     fn an_old_reboot_gets_a_first_look() {
         let mut w = World::new(Scene::Calm);

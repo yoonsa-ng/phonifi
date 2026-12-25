@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build Phoniquiti for a Raspberry Pi, install it, restart it and check it.
+# Build PhoniFi for a Raspberry Pi, install it, restart it and check it.
 # If a check fails, the previous build comes back.
 #
 #   PHONIQUITI_PI=user@host scripts/deploy-pi.sh             build and deploy

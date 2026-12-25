@@ -1,4 +1,4 @@
-//! Two things beside the network that share its fate: the computer Phoniquiti
+//! Two things beside the network that share its fate: the computer PhoniFi
 //! runs on, and a 3D printer. Both are off until the settings name them, both
 //! are only read, and only while somebody looks at the page.
 

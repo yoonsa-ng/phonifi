@@ -1,4 +1,4 @@
-//! Phoniquiti's version. A build under test has four numbers: the last
+//! PhoniFi's version. A build under test has four numbers: the last
 //! shipped version plus a test number. Nothing has shipped yet, so 0.0.0.x.
 //! A shipped release has three.
 

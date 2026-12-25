@@ -1,4 +1,4 @@
-// Beside the network: the computer Phoniquiti runs on, and a 3D printer. The
+// Beside the network: the computer PhoniFi runs on, and a 3D printer. The
 // panel stays away unless the settings name one of them.
 import { ask, chip, el, every, facts, fmt, has, name } from "./core.js";
 
@@ -28,7 +28,7 @@ function verdict({ temperature_c: heat, disk_free_bytes: free, disk_total_bytes:
 function computer(host) {
   const disk = has(host.disk_free_bytes) && has(host.disk_total_bytes);
   return el("div", "extra",
-    el("h3", "", "Phoniquiti's computer ", chip(...verdict(host))),
+    el("h3", "", "PhoniFi's computer ", chip(...verdict(host))),
     facts([
       ["Temperature", has(host.temperature_c) ? `${Math.round(host.temperature_c)} °C` : ""],
       ["Memory in use", percent(host.memory_pct)],

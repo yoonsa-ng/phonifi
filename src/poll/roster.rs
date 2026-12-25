@@ -33,7 +33,7 @@ pub struct Roster {
     /// The first complete poll has been taken in: from then on, somebody
     /// unknown has joined.
     settled: bool,
-    /// Who was here before Phoniquiti restarted, until the first complete
+    /// Who was here before PhoniFi restarted, until the first complete
     /// poll.
     before: HashMap<Mac, Here>,
     /// Changes to who is here since when, for the store.
@@ -41,7 +41,7 @@ pub struct Roster {
 }
 
 impl Roster {
-    /// `before`: who was here when Phoniquiti stopped, a moment ago.
+    /// `before`: who was here when PhoniFi stopped, a moment ago.
     pub fn new(before: HashMap<Mac, Here>) -> Self {
         Self { before, ..Self::default() }
     }
@@ -141,7 +141,7 @@ impl Roster {
         }
         if complete {
             self.settled = true;
-            // They left while Phoniquiti was off.
+            // They left while PhoniFi was off.
             self.news.extend(self.before.drain().map(|(mac, _)| (mac, None)));
         }
         events

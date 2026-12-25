@@ -97,7 +97,7 @@ fn not_roots() -> anyhow::Result<()> {
     use std::os::{fd::AsFd, unix::fs::MetadataExt};
     let given = std::fs::File::from(std::io::stdin().as_fd().try_clone_to_owned()?).metadata()?;
     if given.is_file() && given.uid() == 0 {
-        bail!("the request does not come from Phoniquiti");
+        bail!("the request does not come from PhoniFi");
     }
     Ok(())
 }

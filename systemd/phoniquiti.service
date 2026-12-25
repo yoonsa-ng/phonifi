@@ -1,5 +1,5 @@
 [Unit]
-Description=Phoniquiti, a dashboard for the Orbi Pro
+Description=PhoniFi, a dashboard for the Orbi Pro
 After=network-online.target
 Wants=network-online.target
 
@@ -22,7 +22,7 @@ ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
 
-# The home network only, enforced by the kernel as well as by Phoniquiti. To
+# The home network only, enforced by the kernel as well as by PhoniFi. To
 # use it over a VPN, add the VPN's range in a drop-in:
 #   systemctl edit phoniquiti  ->  [Service] IPAddressAllow=...
 # Multicast is for asking the devices what they are, see [identify].

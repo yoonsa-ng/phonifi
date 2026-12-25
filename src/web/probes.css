@@ -34,6 +34,7 @@
 .networks { margin-top: 1.25rem; }
 
 .plan .headline { font-size: 1.25rem; font-weight: 650; }
+.plan td { white-space: nowrap; }
 .plan .warn { padding: .5rem .75rem; background: var(--raised); border-left: 4px solid var(--warning); }
 .networks .whose { display: flex; flex-wrap: wrap; align-items: center; gap: .1rem .5rem; }
 

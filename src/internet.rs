@@ -32,7 +32,7 @@ const ROUNDS: u32 = 2;
 pub(crate) const TELL_AFTER_S: i64 = 60;
 /// A verdict older than this many rounds is none.
 const OLD_ROUNDS: i64 = 6;
-/// Phoniquiti was off for longer than this: an outage it left open is not
+/// PhoniFi was off for longer than this: an outage it left open is not
 /// taken to have lasted all the while.
 const AWAY_S: i64 = 600;
 
@@ -191,7 +191,7 @@ impl Book {
         let read = || -> anyhow::Result<_> {
             let last = store.internet_minutes(now - 86_400, now + 60)?;
             let mut outage = store.internet_outages(now)?.into_iter().find(|o| o.ended_at.is_none());
-            // Nobody saw it end while Phoniquiti was off.
+            // Nobody saw it end while PhoniFi was off.
             let seen_until = last.last().map(|m| m.ts + 60);
             if let Some(o) = &mut outage {
                 let until = seen_until.unwrap_or(o.started_at).max(o.started_at);
@@ -228,7 +228,7 @@ impl Book {
             if !self.warned && i64::from(self.failed) * self.every_s >= 60 {
                 self.warned = true;
                 tracing::warn!(
-                    "The internet has not answered once. If it works otherwise, this computer keeps Phoniquiti from \
+                    "The internet has not answered once. If it works otherwise, this computer keeps PhoniFi from \
                      asking: see IPAddressAllow in phoniquiti.service."
                 );
             }

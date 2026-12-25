@@ -1,5 +1,5 @@
 #!/bin/sh
-# The only program Phoniquiti's SSH key can run on the router. It accepts eleven
+# The only program PhoniFi's SSH key can run on the router. It accepts eleven
 # requests and refuses everything else; docs/poll-format.md describes them and
 # the text `poll` prints. Written for BusyBox 1.24 ash.
 
@@ -172,7 +172,7 @@ switched_on() {
     [ "$(($flags & 1))" = 1 ]
 }
 
-# Sets `rules` to what the router's bridge filter holds for Phoniquiti, as
+# Sets `rules` to what the router's bridge filter holds for PhoniFi, as
 # words: `chain` if its own chain is there, `first:FORWARD` if that is asked
 # before anything else, `from:<mac>` and `to:<mac>` for whose traffic it drops.
 read_rules() {
@@ -608,7 +608,7 @@ find_caller() {
             case $m in $MAC) caller=$(lower "$m") ;; esac
         done <"$ROOT/proc/net/arp"
     fi
-    [ -n "$caller" ] || fail "the router cannot tell where Phoniquiti itself is connected"
+    [ -n "$caller" ] || fail "the router cannot tell where PhoniFi itself is connected"
 }
 
 # Sets `eth` to the interface of jack $1 and `wan` to those of the internet, or
@@ -656,8 +656,8 @@ port_off() {
         done
     done
     IFS=$WS
-    [ -n "$here" ] || fail "the router cannot tell where Phoniquiti itself is connected"
-    [ "$here" != "$at" ] || fail "Phoniquiti itself is connected through this port"
+    [ -n "$here" ] || fail "the router cannot tell where PhoniFi itself is connected"
+    [ "$here" != "$at" ] || fail "PhoniFi itself is connected through this port"
     switch_port down
 }
 
@@ -707,7 +707,7 @@ block() {
     list_satellites
     for s in $satellites; do ! same_unit "$want" "$s" || fail "this is a satellite"; done
     find_caller
-    [ "$want" != "$caller" ] || fail "Phoniquiti itself runs on this device"
+    [ "$want" != "$caller" ] || fail "PhoniFi itself runs on this device"
 
     # The bridge sees everything that passes the router, from the satellites
     # too. Whoever is not in this chain goes on to NETGEAR's own rules.

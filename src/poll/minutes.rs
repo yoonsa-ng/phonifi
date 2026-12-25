@@ -55,7 +55,7 @@ impl Minutes {
         Self { satellite, current: None }
     }
 
-    /// Every attempt to poll calls this, so a minute without any (Phoniquiti
+    /// Every attempt to poll calls this, so a minute without any (PhoniFi
     /// was not running, or polls less often) is left out of the history.
     /// `sample` is `None` if the poll failed.
     pub fn add(&mut self, now: Ts, state: SatState, sample: Option<Sample>, history: &dyn History) {

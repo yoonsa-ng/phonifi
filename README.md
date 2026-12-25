@@ -1,14 +1,14 @@
-<img src="docs/images/logo.png" width="96" alt="Phoniquiti's logo">
+<img src="docs/images/logo.png" width="96" alt="PhoniFi's logo">
 
-# Phoniquiti
+# PhoniFi
 
 **The dashboard your Orbi Pro wishes it had.**
 
-Phoniquiti is a self-hosted, UniFi-style web dashboard for the NETGEAR
+PhoniFi is a self-hosted, UniFi-style web dashboard for the NETGEAR
 Orbi Pro WiFi 6 (SXK80). Netgear gives you a dated admin page and an
 upsell. Your router already knows the interesting things — satellite
 backhaul rate, signal, per-client link rates, what's up and what quietly
-died at 9:49 PM — it just never shows them to you. Phoniquiti asks it
+died at 9:49 PM — it just never shows them to you. PhoniFi asks it
 nicely, over SSH, and draws the picture.
 
 ![The dashboard with a fictional network](docs/images/dashboard.png)
@@ -24,12 +24,15 @@ nicely, over SSH, and draws the picture.
 > router only: none has been pressed on a real one yet, and the page says so
 > before it asks.
 
-## Why "Phoniquiti"?
+## Why "PhoniFi"?
 
 Ubiquiti's UniFi dashboard is beautiful. The SXR80's stock GUI is…
-not. Phoniquiti is exactly what the name says: a phony version of that
+not. PhoniFi is exactly what the name says: a phony version of that
 beautiful dashboard, built for a router whose own interface never got
 the memo.
+
+The program itself, its service and its folders are called `phoniquiti`,
+which was the project's first name.
 
 ## What you get
 
@@ -125,7 +128,7 @@ hour a satellite hangs, drops and returns, and a new device shows up.
 ## Install
 
 [docs/setup.md](docs/setup.md) goes through it step by step. In short: give
-Phoniquiti its own SSH key, locked on the router to one small script, then
+PhoniFi its own SSH key, locked on the router to one small script, then
 install one program, one settings file and one systemd service.
 
 SSH is not a feature of the stock firmware. How to add it, and keep it through
@@ -141,10 +144,10 @@ restarts, is in [orbi-sxr80-ssh](https://github.com/yoonsa-ng/orbi-sxr80-ssh).
   satellite.
 - **The time machine knows places to five minutes.** Which port and which band
   it was is saved since version 0.0.0.8.
-- **A warning is on the page only.** Phoniquiti sends nothing to your phone,
+- **A warning is on the page only.** PhoniFi sends nothing to your phone,
   because that would need a service on the internet.
-- **For a cable, "connected since" is what Phoniquiti saw.** The router does
-  not report it. A device that was there before Phoniquiti started says "at
+- **For a cable, "connected since" is what PhoniFi saw.** The router does
+  not report it. A device that was there before PhoniFi started says "at
   least since".
 - **A port's speed is the cable's into the router.** Behind a switch, all
   devices share it, and their own cables may be slower or faster.
@@ -157,16 +160,16 @@ restarts, is in [orbi-sxr80-ssh](https://github.com/yoonsa-ng/orbi-sxr80-ssh).
   940 Mbit/s at most, however fast the satellite link is.
 - **Only the first satellite is speed-tested.**
 - **Not every device says what it is.** Such a one gets a plain icon until you
-  pick a type. Every five minutes Phoniquiti asks all devices, the way a phone
+  pick a type. Every five minutes PhoniFi asks all devices, the way a phone
   looks for a printer; `[identify]` in the settings turns that off.
 
 ## Safety
 
-- The router accepts a short list of commands from Phoniquiti's key: read,
+- The router accepts a short list of commands from PhoniFi's key: read,
   reboot the router, reboot a satellite, disconnect or block a device, switch
   its lights or one of its ports, move its Wi-Fi to another channel. Everything else is refused by the
   [script on the router](router/phoniquiti-gate).
-- Phoniquiti never asks for or stores the router's password.
+- PhoniFi never asks for or stores the router's password.
 - The page has no login. It answers private addresses only, and refuses
   whatever arrives through a proxy or tunnel. Anyone on your network can open
   it, so leave the buttons off if you share your network with people who
@@ -185,7 +188,7 @@ sh tests/gate_test.sh    # the router's script, against pretend tools
 
 ---
 
-*Phoniquiti is an independent project. It is not affiliated with,
+*PhoniFi is an independent project. It is not affiliated with,
 endorsed by, or sponsored by Ubiquiti Inc. or NETGEAR. UniFi and
 Ubiquiti are trademarks of Ubiquiti Inc.; Orbi and NETGEAR are
 trademarks of NETGEAR, Inc. MIT licensed.*

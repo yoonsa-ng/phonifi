@@ -104,7 +104,7 @@ async fn main() -> anyhow::Result<()> {
 
     let addr = SocketAddr::new(bind, cfg.server.port);
     let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| format!("cannot listen on {addr}"))?;
-    tracing::info!("Phoniquiti {VERSION} on http://{addr}{}", if args.demo { " (demo network)" } else { "" });
+    tracing::info!("PhoniFi {VERSION} on http://{addr}{}", if args.demo { " (demo network)" } else { "" });
 
     tokio::spawn(poller);
     if !args.demo {

@@ -47,7 +47,7 @@ pub fn seed(store: &Store, now: Ts) -> anyhow::Result<()> {
     let every_s = i64::from(test.every_minutes) * 60;
     let mut at = now - LAST_TEST_AGO_S;
     while minutes.first().is_some_and(|m| m.ts <= at) {
-        // No minute: Phoniquiti itself was off.
+        // No minute: PhoniFi itself was off.
         if let Ok(i) = minutes.binary_search_by_key(&at.div_euclid(60), |m| m.ts.div_euclid(60)) {
             let minute = &minutes[i];
             let dark = outages

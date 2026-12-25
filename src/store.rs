@@ -27,7 +27,7 @@ const MIGRATIONS: &[&str] = &[
 const SETTLING_S: i64 = 86_400;
 /// How far `last_seen` may lag, to spare the card.
 const LAST_SEEN_EVERY_S: u64 = 600;
-/// After this long without Phoniquiti, nobody knows whether a device stayed.
+/// After this long without PhoniFi, nobody knows whether a device stayed.
 /// `last_seen` lags, so that is added.
 const AWAY_S: i64 = 900 + LAST_SEEN_EVERY_S as i64;
 /// Rows deleted in one go, so nobody waits long for the lock.
@@ -47,7 +47,7 @@ impl Store {
         let conn = connect(path).map_err(|e| {
             let code = e.downcast_ref::<rusqlite::Error>().and_then(|e| e.sqlite_error_code());
             if matches!(code, Some(ErrorCode::NotADatabase | ErrorCode::DatabaseCorrupt)) {
-                e.context("it is damaged or not a database; move it away and Phoniquiti will start a new one")
+                e.context("it is damaged or not a database; move it away and PhoniFi will start a new one")
             } else {
                 e
             }
@@ -886,7 +886,7 @@ fn connect(path: &Path) -> anyhow::Result<Connection> {
         // SD cards go bad. Better to hear it now than to record nothing.
         let health: String = conn.query_row("PRAGMA quick_check(1)", [], |r| r.get(0))?;
         if health != "ok" {
-            bail!("it is damaged ({health}); move it away and Phoniquiti will start a new one");
+            bail!("it is damaged ({health}); move it away and PhoniFi will start a new one");
         }
         conn.query_row("PRAGMA journal_mode = WAL", [], |_| Ok(()))?;
     }
@@ -927,9 +927,9 @@ fn make_private(path: &Path) -> std::io::Result<()> {
 /// How many migrations the database has had. Reads only.
 fn check_version(conn: &Connection, known: usize) -> anyhow::Result<usize> {
     let has: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-    let has = usize::try_from(has).context("it is not a Phoniquiti database")?;
+    let has = usize::try_from(has).context("it is not a PhoniFi database")?;
     if has > known {
-        bail!("it was written by a newer version of Phoniquiti (format {has}, this one knows {known}); update Phoniquiti or use another file");
+        bail!("it was written by a newer version of PhoniFi (format {has}, this one knows {known}); update PhoniFi or use another file");
     }
     let tables: i64 = conn.query_row("SELECT count(*) FROM sqlite_schema", [], |r| r.get(0))?;
     if has == 0 && tables > 0 {

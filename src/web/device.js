@@ -24,8 +24,8 @@ export const linkText = (c) => (c.link === "wired" ? "Cable" : c.band ? `Wi-Fi $
 /**
  * How long a device has been connected, as { since, seconds, observed, atLeast },
  * or null. The router says it for Wi-Fi. For a cable nobody does, so there it
- * is how long Phoniquiti has seen it: `observed`. `atLeast`: it was there
- * already when Phoniquiti began to look.
+ * is how long PhoniFi has seen it: `observed`. `atLeast`: it was there
+ * already when PhoniFi began to look.
  */
 export function stay(c) {
   const { last_good_poll: poll } = live.state.freshness;
@@ -91,7 +91,7 @@ function sinceText(c) {
   if (!s) return "";
   const time = `${s.atLeast ? "before " : ""}${fmt.dateTime(s.since)}`;
   const lasted = `${s.atLeast ? "at least " : ""}${fmt.duration(s.seconds)}`;
-  return `${time} (${lasted})${s.observed ? ", observed by Phoniquiti" : ""}`;
+  return `${time} (${lasted})${s.observed ? ", observed by PhoniFi" : ""}`;
 }
 
 function daySeen(ts) {
@@ -161,7 +161,7 @@ function outdated(c, present) {
 }
 
 /**
- * The form for a device's name and type. What the owner leaves as Phoniquiti
+ * The form for a device's name and type. What the owner leaves as PhoniFi
  * found it stays automatic. `done` is called at the end, whatever happened.
  */
 function labelForm(c, done) {

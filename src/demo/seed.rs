@@ -1,4 +1,4 @@
-//! The days before the demo: what a Phoniquiti that ran all along would have
+//! The days before the demo: what a PhoniFi that ran all along would have
 //! saved.
 
 use super::net::*;
@@ -14,7 +14,7 @@ const DEAF: [(i64, i64); 4] = [
     (-(6 * DAY + HOUR + 2870), 95),
     (-(3 * DAY + 2 * HOUR + 407), 3 * MIN),
 ];
-/// Phoniquiti itself was off, so there is no data at all.
+/// PhoniFi itself was off, so there is no data at all.
 const GAPS: [(i64, i64); 3] = [
     (-(25 * DAY + 1260), 47 * MIN),
     (-(13 * DAY + 8 * HOUR + 2515), 12 * MIN),
@@ -67,7 +67,7 @@ pub fn seed(history: &dyn History, now: Ts, days: i64, utc_offset: i64) -> anyho
     }
     slots(history, now, from.max(-RECENT), utc_offset, &events)?;
 
-    // Phoniquiti ran until a moment ago and knows since when they are here.
+    // PhoniFi ran until a moment ago and knows since when they are here.
     history.note_devices(now - MIN, &regulars)?;
     let here = Story { scene: Scene::Calm, orders: vec![] }.present(0);
     let here = here.iter().map(|s| (s.dev.mac, Some(Here { since: now + s.since, witnessed: true })));

@@ -127,7 +127,7 @@ fn on_5g(networks: &[Shown], radios: &[RadioView], radar: bool) -> Option<Advice
         (true, true) => format!("{place} It offers nothing else to choose from."),
         (true, false) => format!(
             "{place} It sends on channels {} to {} at once. The others that it offers have to make way for radar, which \
-             Phoniquiti's settings do not allow.",
+             PhoniFi's settings do not allow.",
             now.first, now.last
         ),
     };

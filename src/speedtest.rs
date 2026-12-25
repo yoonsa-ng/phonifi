@@ -206,7 +206,7 @@ impl SpeedTests {
     /// Starts a test unless something known beforehand speaks against it.
     async fn begin(self: &Arc<Self>, requested: bool) -> Result<Test, No> {
         let Some(config) = &self.config else {
-            return Err(No::Because("There is no speed test in Phoniquiti's settings.".into()));
+            return Err(No::Because("There is no speed test in PhoniFi's settings.".into()));
         };
         let slot = {
             let mut course = self.course();

@@ -12,7 +12,7 @@ export function mountHeader(top) {
   const version = el("span", "soft numbers");
   const demo = chip("Demo network");
   demo.hidden = true;
-  const brand = el("div", "brand", mark, el("h1", "", "Phoniquiti"), el("p", "about", version, demo));
+  const brand = el("div", "brand", mark, el("h1", "", "PhoniFi"), el("p", "about", version, demo));
 
   const sentence = el("p", "sentence");
   sentence.setAttribute("role", "status");
@@ -46,7 +46,7 @@ export function mountHeader(top) {
     shape.replaceChildren(statusShape(kind));
     sentence.replaceChildren(...words);
     // For when this page is one tab of many.
-    document.title = title ? `${title} · Phoniquiti` : "Phoniquiti";
+    document.title = title ? `${title} · PhoniFi` : "PhoniFi";
   }
 
   function showAge() {
@@ -81,7 +81,7 @@ export function mountHeader(top) {
 function judge(state, stale, silent) {
   const say = (kind, title, ...words) => ({ kind, title, words });
   if (!state) return say("unknown", null, "Waiting for the first answer.");
-  if (silent) return say("critical", "No contact", "No contact with Phoniquiti.");
+  if (silent) return say("critical", "No contact", "No contact with PhoniFi.");
   if (stale) {
     const { last_good_poll: last, error } = state.freshness;
     return last === null && !error

@@ -36,8 +36,8 @@ impl Trouble {
     pub fn sentence(self, satellite: &str, host: &str) -> String {
         let device = format!("The device behind {satellite} ({host})");
         match self {
-            Trouble::NotInstalled => "iperf3 is not installed on the machine Phoniquiti runs on.".into(),
-            Trouble::CannotRun => "iperf3 could not work on the machine Phoniquiti runs on. The log says why.".into(),
+            Trouble::NotInstalled => "iperf3 is not installed on the machine PhoniFi runs on.".into(),
+            Trouble::CannotRun => "iperf3 could not work on the machine PhoniFi runs on. The log says why.".into(),
             Trouble::NoAnswer => format!("{device} did not answer. It must be on and running: iperf3 --server"),
             Trouble::Busy => format!("{device} was busy with another test."),
             Trouble::BrokeOff => format!("The connection to the device behind {satellite} broke off during the test."),

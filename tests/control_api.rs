@@ -256,7 +256,7 @@ impl Net {
     fn shows(&self, s: Snapshot) {
         self.live.send_replace(Arc::new(s));
     }
-    /// Phoniquiti starts again with the same history.
+    /// PhoniFi starts again with the same history.
     fn restart(&mut self) {
         self.restart_with(ALL_ON);
     }
@@ -920,7 +920,7 @@ async fn an_old_script_on_the_router_cannot_switch() {
 #[tokio::test]
 async fn what_the_router_refuses_to_switch() {
     let n = net();
-    let why = "Phoniquiti itself is connected through this port";
+    let why = "PhoniFi itself is connected through this port";
     let port = Switch::Port(3);
     n.answers(Err(NotDone::Refused(why.into())));
     for _ in 0..2 {
@@ -1022,11 +1022,11 @@ async fn what_the_router_forgot_is_switched_off_again() {
         tokio::time::sleep(Duration::from_millis(50)).await;
         let a = a.await;
         assert_eq!(a.outcome, ActionOutcome::Done);
-        assert!(a.detail.unwrap().ends_with("Phoniquiti did it again by itself."));
+        assert!(a.detail.unwrap().ends_with("PhoniFi did it again by itself."));
         assert_eq!(n.orders(), [Order::Off(what), Order::Off(what)]);
         let events = n.events();
         assert!(
-            events[0].starts_with("Phoniquiti ") && events[0].ends_with(" again, because the router had forgotten it")
+            events[0].starts_with("PhoniFi ") && events[0].ends_with(" again, because the router had forgotten it")
         );
         assert_eq!((events.len(), n.wanted()), (2, vec![what]));
         // The next poll is as bad, and still nothing is sent for a while.

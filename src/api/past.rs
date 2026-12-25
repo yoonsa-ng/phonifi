@@ -93,7 +93,7 @@ async fn device(State(s): State<AppState>, path: Result<Path<String>, PathReject
     })
     .await?;
     let Some(known) = known else {
-        return Err(Refusal::new(StatusCode::NOT_FOUND, "Phoniquiti has never seen this device."));
+        return Err(Refusal::new(StatusCode::NOT_FOUND, "PhoniFi has never seen this device."));
     };
     let (step_s, points) = stretches(&slots, &watched);
     Ok(Json(json!({"device": known, "from": from, "to": to, "step_s": step_s, "points": points})))

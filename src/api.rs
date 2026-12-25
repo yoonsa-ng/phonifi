@@ -146,7 +146,7 @@ fn web_page() -> Router<AppState> {
 }
 
 fn page(content_type: &'static str, body: &'static [u8]) -> MethodRouter<AppState> {
-    // no-cache: an updated Phoniquiti must not meet an old page.
+    // no-cache: an updated PhoniFi must not meet an old page.
     get(move || async move { ([(header::CONTENT_TYPE, content_type), (header::CACHE_CONTROL, "no-cache")], body) })
 }
 
@@ -231,7 +231,7 @@ fn check_sender(guard: &Guard, req: &Request) -> Result<(), Refusal> {
     if !line || !the_only(req.headers(), header::HOST).is_some_and(|h| guard.host_allowed(h)) {
         return Err(Refusal::new(
             StatusCode::MISDIRECTED_REQUEST,
-            "Phoniquiti does not know this name as its own. Open the page by its address, or add the name to \
+            "PhoniFi does not know this name as its own. Open the page by its address, or add the name to \
              server.allow_hosts.",
         ));
     }
@@ -355,13 +355,13 @@ async fn acknowledge(State(s): State<AppState>, path: Result<Path<String>, PathR
         return Err(Refusal::bad("The body must be a JSON object: {}."));
     }
     if !history(&s, move |store| store.acknowledge(&mac, now())).await? {
-        return Err(Refusal::new(StatusCode::NOT_FOUND, "Phoniquiti has never seen this device."));
+        return Err(Refusal::new(StatusCode::NOT_FOUND, "PhoniFi has never seen this device."));
     }
     Ok(Json(json!({"ok": true})))
 }
 
 /// What the owner says about a device. What is not mentioned stays as it is;
-/// `null` or an empty text brings back what Phoniquiti says by itself.
+/// `null` or an empty text brings back what PhoniFi says by itself.
 async fn label(State(s): State<AppState>, path: Result<Path<String>, PathRejection>, body: Body) -> Answer {
     let mac = mac(&path.map_err(|_| Refusal::bad(NOT_A_MAC))?)?;
     let body = to_bytes(body, MAX_BODY).await.unwrap_or_default();
@@ -380,7 +380,7 @@ async fn label(State(s): State<AppState>, path: Result<Path<String>, PathRejecti
         Some(Value::Null) => Some(None),
         Some(Value::String(kind)) if kind.is_empty() => Some(None),
         Some(kind) => Some(Some(
-            serde_json::from_value(kind).map_err(|_| Refusal::bad("Phoniquiti does not know this type of device."))?,
+            serde_json::from_value(kind).map_err(|_| Refusal::bad("PhoniFi does not know this type of device."))?,
         )),
     };
     let watched = match body.remove("watched") {
@@ -393,7 +393,7 @@ async fn label(State(s): State<AppState>, path: Result<Path<String>, PathRejecti
         return Err(Refusal::bad("Only a name, a kind, an owner and watched can be set, and at least one of them."));
     }
     if !history(&s, move |store| store.set_label(&mac, change, now())).await? {
-        return Err(Refusal::new(StatusCode::NOT_FOUND, "Phoniquiti has never seen this device."));
+        return Err(Refusal::new(StatusCode::NOT_FOUND, "PhoniFi has never seen this device."));
     }
     Ok(Json(json!({"ok": true})))
 }
@@ -432,7 +432,7 @@ pub(crate) async fn history<T: Send + 'static>(
     let result = tokio::task::spawn_blocking(move || work(&store)).await;
     result.map_err(anyhow::Error::from).and_then(|r| r).map_err(|e| {
         tracing::error!("history: {e:#}");
-        Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, "Phoniquiti could not use its history. Its log says why.")
+        Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, "PhoniFi could not use its history. Its log says why.")
     })
 }
 

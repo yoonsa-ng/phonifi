@@ -1,4 +1,4 @@
-//! The types every part of Phoniquiti shares.
+//! The types every part of PhoniFi shares.
 //!
 //! Two layers:
 //! - `RouterPoll` and friends: what one poll of the router said, straight
@@ -425,7 +425,7 @@ pub struct WantedOff {
 pub struct Blocked {
     pub mac: Mac,
     pub name: String,
-    /// `None`: Phoniquiti does not know who blocked it, or when.
+    /// `None`: PhoniFi does not know who blocked it, or when.
     pub since: Option<Ts>,
     /// The owner wants it, so it is done again after a restart of the router.
     pub wanted: bool,
@@ -475,7 +475,7 @@ pub struct InternetView {
     pub answers: bool,
     /// How long the last answer took.
     pub ms: Option<f32>,
-    /// When it came or went, as far as Phoniquiti saw.
+    /// When it came or went, as far as PhoniFi saw.
     pub since: Option<Ts>,
     /// Why it is out. `None` while it answers.
     pub fault: Option<Fault>,
@@ -502,7 +502,7 @@ pub struct SatelliteView {
     pub model: Option<String>,
     pub firmware: Option<String>,
     pub state: SatState,
-    /// When it entered this state, as far as Phoniquiti saw.
+    /// When it entered this state, as far as PhoniFi saw.
     pub since: Option<Ts>,
     pub failing: Vec<Check>,
     pub ping_ms: Option<f32>,
@@ -587,7 +587,7 @@ impl Kind {
     };
 }
 
-/// How Phoniquiti knows what a device is.
+/// How PhoniFi knows what a device is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum KindSource {
@@ -622,7 +622,7 @@ pub struct LabelChange {
     pub watched: Option<bool>,
 }
 
-/// What Phoniquiti says about a device by itself: what comes back when the
+/// What PhoniFi says about a device by itself: what comes back when the
 /// owner takes a label off.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Automatic {
@@ -657,7 +657,7 @@ pub struct ClientView {
     pub satellite: Option<Mac>,
     pub link: Link,
     pub band: Option<Band>,
-    /// Since when it has been here without a break. This is what Phoniquiti
+    /// Since when it has been here without a break. This is what PhoniFi
     /// saw, not what the router says: that is `connected_s`.
     pub here: Option<Here>,
     /// The jack its cable is in, as printed on the case of its unit. Several
@@ -877,20 +877,20 @@ pub struct DeviceSlot {
     pub rx_bytes: Option<u64>,
 }
 
-/// How long Phoniquiti has seen a device without a break.
+/// How long PhoniFi has seen a device without a break.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Here {
     pub since: Ts,
-    /// Phoniquiti saw it come. Otherwise it was there before Phoniquiti began
+    /// PhoniFi saw it come. Otherwise it was there before PhoniFi began
     /// to look, so it may have been here for longer.
     pub witnessed: bool,
 }
 
-/// A device Phoniquiti has seen, connected or not.
+/// A device PhoniFi has seen, connected or not.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct KnownDevice {
     pub mac: Mac,
-    /// The owner's name for it, or the last one Phoniquiti had.
+    /// The owner's name for it, or the last one PhoniFi had.
     pub name: Option<String>,
     pub kind: Option<Kind>,
     pub owner: Option<String>,
@@ -907,7 +907,7 @@ pub struct SpeedTest {
     pub id: i64,
     pub at: Ts,
     pub satellite: Option<Mac>,
-    /// What got through, from the Phoniquiti machine to the device behind the
+    /// What got through, from the PhoniFi machine to the device behind the
     /// satellite. `None` if the test did not finish.
     pub mbps: Option<f32>,
     pub retransmits: Option<u32>,

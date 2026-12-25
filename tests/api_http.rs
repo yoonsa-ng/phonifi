@@ -965,7 +965,7 @@ async fn what_the_owner_should_have_been_told() {
         (2010, RouterRestarted, None, "The router restarted"), // that is why
         (2100, RouterBack, None, "The router answers again"),
         (2900, RouterRestarted, None, "The router restarted"),
-        // Phoniquiti restarted, so nobody saw the end of this one.
+        // PhoniFi restarted, so nobody saw the end of this one.
         (2200, RouterUnreachable, None, "The router did not answer"),
         (3000, RouterHot, None, "The router is hot: 91 °C"),
         (4000, NewDevice, Some(0x46), "New device: Tablet"),

@@ -1,6 +1,6 @@
 # The router's side
 
-Phoniquiti's key can run one script on the router, `router/phoniquiti-gate`.
+PhoniFi's key can run one script on the router, `router/phoniquiti-gate`.
 It accepts exactly these commands and refuses everything else:
 
 | Command | Effect |
@@ -16,8 +16,8 @@ It accepts exactly these commands and refuses everything else:
 
 A restart of the router ends whatever was switched off or blocked, and it
 chooses its channels again. `port-off`
-also refuses a jack that a satellite or Phoniquiti itself is behind, and
-`block` refuses the router, a satellite and Phoniquiti's own computer. If the
+also refuses a jack that a satellite or PhoniFi itself is behind, and
+`block` refuses the router, a satellite and PhoniFi's own computer. If the
 router cannot tell where the caller is connected, it refuses both.
 
 `block` puts two rules for the device into a chain of its own, `PHONIQUITI`,
@@ -122,7 +122,7 @@ similar.
 **`@@devices`** fields kept: `DeviceMAC`, `DeviceIP`, `DeviceName`,
 `DeviceTypeName`, `DeviceModel`, `ConnectionInterface`, `ConnAPMac`. The name
 `Unknown` or an empty one means none. The type and the model are the router's
-guesses, and Phoniquiti does not use them. The router refreshes this about every 15
+guesses, and PhoniFi does not use them. The router refreshes this about every 15
 minutes, so a device can be on a radio's list and not here, or the reverse.
 
 **`@@satlog`** lines, in UTC. Others are ignored:

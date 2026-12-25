@@ -5,7 +5,7 @@
 // as text: use el() and svg(), never a string of markup.
 
 const STATE_EVERY_MS = 5000;
-/** No answer for this long: Phoniquiti itself is gone. */
+/** No answer for this long: PhoniFi itself is gone. */
 const SILENCE_MS = 12000;
 
 // ---------------------------------------------------------------------------
@@ -217,13 +217,13 @@ export async function ask(path, options = {}) {
   try {
     const r = await fetch(path, { cache: "no-store", ...options, signal: stop.signal });
     const body = await r.json().catch(() => null);
-    if (!r.ok) throw new Error((body && body.error) || `Phoniquiti answered with error ${r.status}.`);
-    if (!body) throw new Error("Phoniquiti's answer made no sense.");
+    if (!r.ok) throw new Error((body && body.error) || `PhoniFi answered with error ${r.status}.`);
+    if (!body) throw new Error("PhoniFi's answer made no sense.");
     return body;
   } catch (e) {
     // The browser's own wording for "no connection" helps nobody.
     if (e instanceof TypeError || e.name === "AbortError") {
-      throw Object.assign(new Error("Phoniquiti is not answering."), { silent: true });
+      throw Object.assign(new Error("PhoniFi is not answering."), { silent: true });
     }
     throw e;
   } finally {

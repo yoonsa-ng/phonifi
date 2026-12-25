@@ -49,11 +49,10 @@ const WAS_DARK: &str = "It was not working when the button was pressed. Waiting 
 const NO_DATA: &str = "There is no data from the router yet. Try again in a moment.";
 const REBOOTING: &str = "The router is rebooting. Try again when it is back.";
 const OUT_OF_REACH: &str = "The router cannot be reached at the moment, so nothing was sent.";
-const OLD_SCRIPT: &str =
-    "The script on the router is too old for this. It needs the one that came with this Phoniquiti.";
+const OLD_SCRIPT: &str = "The script on the router is too old for this. It needs the one that came with this PhoniFi.";
 
 const OVERTAKEN: &str = "This proposal is out of date, so nothing was sent. Look at the new one first.";
-const TURNED_OFF: &str = "This button is turned off in Phoniquiti's settings.";
+const TURNED_OFF: &str = "This button is turned off in PhoniFi's settings.";
 const NO_CONFIRM: &str = "Nothing was sent: \"confirm\" has to be true.";
 
 /// Everything the router can be told. There is no way to say anything else.
@@ -145,7 +144,7 @@ enum By {
     /// refuses now.
     Owner { wanted_before: bool },
     /// The router had forgotten it.
-    Phoniquiti,
+    PhoniFi,
 }
 
 /// The buttons as the API sees them.
@@ -210,10 +209,10 @@ impl Controls {
         controls
     }
 
-    /// An action that Phoniquiti's end cut short.
+    /// An action that PhoniFi's end cut short.
     async fn resume(self: Arc<Self>, action: Action) {
         if !action.kind.is_reboot() {
-            let why = "Phoniquiti stopped before the router answered, so nobody knows whether this worked.";
+            let why = "PhoniFi stopped before the router answered, so nobody knows whether this worked.";
             self.finish(action, ActionOutcome::NoResponse, Some(why.into()), false).await;
         } else {
             let was_dark = action.detail.as_deref() == Some(WAS_DARK);
@@ -439,8 +438,8 @@ impl Controls {
             match answer {
                 Ok(()) => {
                     self.taken.lock().unwrap_or_else(PoisonError::into_inner).insert(what, (off, api::now()));
-                    let why = "The router had forgotten it, so Phoniquiti did it again by itself.";
-                    action.finish(ActionOutcome::Done, (by == By::Phoniquiti).then(|| why.into()));
+                    let why = "The router had forgotten it, so PhoniFi did it again by itself.";
+                    action.finish(ActionOutcome::Done, (by == By::PhoniFi).then(|| why.into()));
                 }
                 Err(NotDone::Unclear(why)) => action.finish(ActionOutcome::NoResponse, Some(why)),
                 Err(NotDone::Refused(why)) => {
@@ -493,7 +492,7 @@ impl Controls {
             if matches!(step, Some(Step::GiveUp(_))) {
                 let state = if action.kind == ActionKind::Block { "blocked" } else { "switched off" };
                 let text = format!(
-                    "{} did not stay {state}, although the router was asked {} times. Phoniquiti stops trying for now",
+                    "{} did not stay {state}, although the router was asked {} times. PhoniFi stops trying for now",
                     capital(&action.thing()),
                     switched::TRIES
                 );
@@ -508,7 +507,7 @@ impl Controls {
                     continue;
                 }
             }
-            self.switch(order, o.what, action, By::Phoniquiti).await;
+            self.switch(order, o.what, action, By::PhoniFi).await;
         }
     }
 
@@ -590,9 +589,9 @@ impl Controls {
             ActionKind::Unblock => format!("Somebody let {thing} back in on this page"),
             ActionKind::Channel => format!("Somebody moved {thing} on this page"),
         };
-        if by == By::Phoniquiti {
+        if by == By::PhoniFi {
             let done = if action.kind == ActionKind::Block { "blocked" } else { "switched off" };
-            text = format!("Phoniquiti {done} {thing} again, because the router had forgotten it");
+            text = format!("PhoniFi {done} {thing} again, because the router had forgotten it");
         }
         self.note(Event { at: action.at, kind: EventKind::Action, mac: action.mac, text }).await;
     }
@@ -667,7 +666,7 @@ impl Action {
 
 fn not_written(e: anyhow::Error) -> Refusal {
     tracing::error!("could not write an action down: {e:#}");
-    let why = "This could not be written down, so nothing was sent. Phoniquiti's log says why.";
+    let why = "This could not be written down, so nothing was sent. PhoniFi's log says why.";
     Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, why)
 }
 
@@ -720,7 +719,7 @@ impl Lately {
             }
             Order::RebootSatellite(mac) => {
                 let x = s.satellites.iter().find(|x| x.mac == mac);
-                let x = x.ok_or_else(|| missing("Phoniquiti does not know this satellite."))?;
+                let x = x.ok_or_else(|| missing("PhoniFi does not know this satellite."))?;
                 (x.name.clone(), x.state.is_dark())
             }
             _ => ("Router".into(), false),
@@ -814,7 +813,7 @@ impl Lately {
                     .map(|b| b.name.clone())
                     .or_else(|| s.clients.iter().find(|c| c.mac == mac).map(|c| c.name.clone()))
                     .or_else(|| known.map(|d| d.name.clone().unwrap_or_else(|| mac.to_string())));
-                let name = name.ok_or_else(|| missing("Phoniquiti has never seen this device."))?;
+                let name = name.ok_or_else(|| missing("PhoniFi has never seen this device."))?;
                 (name, blocked.is_some_and(|b| b.wanted))
             }
         };
@@ -902,7 +901,7 @@ fn read_moves(body: &[u8]) -> Result<Vec<Move>, Refusal> {
 
 fn went_wrong(what: impl std::fmt::Debug, e: tokio::task::JoinError) -> Refusal {
     tracing::error!("{what:?}: {e}");
-    Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong. Phoniquiti's log says what.")
+    Refusal::new(StatusCode::INTERNAL_SERVER_ERROR, "Something went wrong. PhoniFi's log says what.")
 }
 
 async fn press(controls: Arc<Controls>, button: Button, body: Bytes) -> Result<(StatusCode, Json<Value>), Refusal> {

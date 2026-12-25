@@ -87,11 +87,11 @@ const INTERNET = {
   null: { state: "unknown", label: "Not reported", text: "not reported" },
 };
 
-/** Phoniquiti's own check says it, or the router if there is none. */
+/** PhoniFi's own check says it, or the router if there is none. */
 function internetOf(state, answers) {
   const { internet: checked, router } = state;
   if (!checked) return INTERNET[answers ? router.internet : null];
-  const text = checked.answers ? "Phoniquiti's check is answered" : FAULTS[checked.fault].text;
+  const text = checked.answers ? "PhoniFi's check is answered" : FAULTS[checked.fault].text;
   const ms = has(checked.ms) ? `, ${Math.round(checked.ms)} ms` : "";
   return { ...INTERNET[checked.answers], text, label: INTERNET[checked.answers].label + ms };
 }
@@ -714,7 +714,7 @@ function satelliteFacts(s, state, stale) {
   const why = s.state === "up" ? "" : s.failing.map((check) => CHECKS[check]).join("; ");
   return [
     ["State", el("span", "", stateChip(s.state), ` ${STATES[s.state].text}`)],
-    // For one that works, this is often only when Phoniquiti started. How long
+    // For one that works, this is often only when PhoniFi started. How long
     // the link has lasted says more.
     ["Since", s.state === "up" ? null : orMissing(s.since, (ts) => fmt.dateTime(ts) + lasting)],
     ["Why", why && why[0].toUpperCase() + why.slice(1)],

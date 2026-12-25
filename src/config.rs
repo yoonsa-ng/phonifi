@@ -53,7 +53,7 @@ pub struct RouterConfig {
     #[serde(default = "d_ssh_port")]
     pub port: u16,
     pub key_file: PathBuf,
-    /// Holds the router's host key. Phoniquiti refuses any other.
+    /// Holds the router's host key. PhoniFi refuses any other.
     pub known_hosts_file: PathBuf,
     #[serde(default = "d_interval")]
     pub poll_interval_s: u64,
@@ -150,7 +150,7 @@ impl Default for InternetSpeedConfig {
 #[serde(deny_unknown_fields, default)]
 pub struct NeighboursConfig {
     /// The card that listens. It should be on the owner's own Wi-Fi: that is
-    /// how Phoniquiti knows which networks are not the neighbours'.
+    /// how PhoniFi knows which networks are not the neighbours'.
     pub interface: String,
     /// 0: only when somebody presses the button.
     pub every_minutes: u32,
@@ -318,13 +318,13 @@ impl Config {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct ExtrasConfig {
-    /// The temperature, memory and disk of the computer Phoniquiti runs on.
+    /// The temperature, memory and disk of the computer PhoniFi runs on.
     pub host: bool,
     /// Where a 3D printer's status can be read, as `http://host:port/path`.
     pub printer_status_url: Option<String>,
 }
 
-/// How Phoniquiti finds out what a device is.
+/// How PhoniFi finds out what a device is.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields, default)]
 pub struct IdentifyConfig {

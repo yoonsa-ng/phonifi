@@ -104,7 +104,7 @@ export function mountLineSpeed({ section, body }) {
     const used = last && has(last.bytes) ? ` The last one used ${fmt.bytes(last.bytes)}` : "";
     const month = used && every ? `, which comes to about ${fmt.bytes((last.bytes * 720) / every)} in 30 days` : "";
     put(about, `${most}${used}${used ? `${month}.` : ""} It shows in the chart of the speed in use as well.`);
-    put(cable, `The computer that Phoniquiti runs on measures this with Cloudflare's public speed test. Its own cable carries about ${
+    put(cable, `The computer that PhoniFi runs on measures this with Cloudflare's public speed test. Its own cable carries about ${
       mbps(limit)}, so a faster line shows as that.`);
     tick();
     if (speed.running && !running) follow();

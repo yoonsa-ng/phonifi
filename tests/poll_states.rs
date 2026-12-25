@@ -276,7 +276,7 @@ fn one_failed_poll_is_no_event() {
     assert_eq!(w.events(), [] as [&str; 0]);
     w.engine.fail(w.now + 10, &SourceError::KeyRefused);
     w.engine.fail(w.now + 20, &SourceError::KeyRefused);
-    assert_eq!(w.events(), ["The router refused Phoniquiti's key"]);
+    assert_eq!(w.events(), ["The router refused PhoniFi's key"]);
 }
 
 #[test]

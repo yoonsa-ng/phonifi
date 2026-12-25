@@ -748,7 +748,7 @@ because() {
     is "declining [$1]" "$code/$(out)/$(cat "$T/err")/$(calls "$CHANGES")" "1/error: $2//"
 }
 
-# Phoniquiti's own computer is on jack 5, which the bridge calls 4.
+# PhoniFi's own computer is on jack 5, which the bridge calls 4.
 at_home() {
     normal_router
     connection="192.168.50.30 50022 192.168.50.1 22"
@@ -792,7 +792,7 @@ ledcontrol <-n> <all> <-c> <recover> <-s> <on>"
     mv "$T/away" "$T/bin/ledcontrol"
 }
 
-lost="the router cannot tell where Phoniquiti itself is connected"
+lost="the router cannot tell where PhoniFi itself is connected"
 
 test_ports() {
     at_home
@@ -811,7 +811,7 @@ test_ports() {
     because "port-on 1" "$internet"
     for n in 6 7 8 9; do because "port-off $n" "the router has no such port"; done
     because "port-on 9" "the router has no such port"
-    because "port-off 5" "Phoniquiti itself is connected through this port"
+    because "port-off 5" "PhoniFi itself is connected through this port"
     # The other way round nothing can be lost.
     run "port-on 5"
     is "port-on 5" "$code/$(out)" "0/ok"
@@ -844,7 +844,7 @@ test_ports() {
     at_home
     echo Orbipro_other >"$T/root/tmp/orbi_project"
     because "port-off 5" "$internet"
-    because "port-off 4" "Phoniquiti itself is connected through this port"
+    because "port-off 4" "PhoniFi itself is connected through this port"
     run "port-off 1"
     is "port-off of another model" "$code/$(out)/$(calls "$CHANGES")" "0/ok/ip <link> <set> <eth1> <down>"
     mv "$net/brwan" "$T/away"
@@ -1008,7 +1008,7 @@ test_block_oddities() {
     echo 02:00:5e:00:53:71 >"$net/eth3/address"
     for m in 00:00:5e:00:53:01 02:00:5E:00:53:01 06:00:5e:00:53:03 02:00:5e:00:53:71; do because "block $m" "this is the router itself"; done
     for m in 00:00:5e:00:53:90 06:00:5e:00:53:93 02:00:5E:00:53:9F; do because "block $m" "this is a satellite"; done
-    for m in 00:00:5e:00:53:c1 00:00:5E:00:53:C1; do because "block $m" "Phoniquiti itself runs on this device"; done
+    for m in 00:00:5e:00:53:c1 00:00:5E:00:53:C1; do because "block $m" "PhoniFi itself runs on this device"; done
 
     # A filter that is not there, or does not keep what it was told.
     : >"$T/data/eb-fails"

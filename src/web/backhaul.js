@@ -192,7 +192,7 @@ function nowPart() {
     }
     const { label, kind, text } = STATES[s.state];
     if (mark.textContent !== label) mark.replaceChildren(chip(label, kind));
-    // Of a good state, `since` often is only when Phoniquiti started. And while
+    // Of a good state, `since` often is only when PhoniFi started. And while
     // nothing new arrives, only the beginning is certain.
     const told = has(s.since) && s.state !== "up";
     const lasted = stale ? "Since" : `For ${fmt.duration(now - s.since)}, since`;

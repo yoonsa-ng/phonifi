@@ -24,7 +24,7 @@ function warnings(changes) {
     changes.some((b) => b.radar) && el("p", "warn", "On those 5 GHz channels the router first has to listen for radar, so 5 GHz is off "
       + "for about a minute. If it hears radar there, now or later, it leaves for another channel by itself."),
     el("p", "soft", "The satellites and their link stay as they are. After a restart the router chooses its channels again, "
-      + "and Phoniquiti does not change them back by itself."),
+      + "and PhoniFi does not change them back by itself."),
   ];
 }
 
@@ -43,7 +43,7 @@ function comparison(bands) {
   const box = el("div", "scroll", el("table", "numbers", el("thead", "", el("tr", "", ...heads)), el("tbody", "", ...rows)));
   return el("details", "as-table", el("summary", "", "How they compare"), box,
     el("p", "soft", "A lower score is quieter. A network counts for more the louder it is and the more of the channel it covers. "
-      + "Phoniquiti proposes a change only if the score drops by a third or so."));
+      + "PhoniFi proposes a change only if the score drops by a third or so."));
 }
 
 /** Asks for the proposal and shows it. `at` says when, in words. */

@@ -202,11 +202,11 @@ fn fit(s: Speeds) -> Option<Speeds> {
 
 fn sentence(trouble: Trouble) -> String {
     match trouble {
-        Trouble::NoProgram => "curl is missing on the machine Phoniquiti runs on, or too old.",
+        Trouble::NoProgram => "curl is missing on the machine PhoniFi runs on, or too old.",
         Trouble::NoAnswer => "Cloudflare's speed test did not answer.",
         Trouble::Refused => "Cloudflare's speed test refused. It does that after several tests within an hour.",
         Trouble::BrokeOff => "The connection broke off during the test.",
-        Trouble::BadRequest => "The helper for the internet speed test is from another version of Phoniquiti.",
+        Trouble::BadRequest => "The helper for the internet speed test is from another version of PhoniFi.",
     }
     .into()
 }
@@ -241,7 +241,7 @@ async fn run(State(s): State<AppState>, body: Bytes) -> Result<(StatusCode, Json
     }
     let conflict = |why: String| Refusal::new(StatusCode::CONFLICT, why);
     let speed = s.probes.speed.clone();
-    let speed = speed.ok_or_else(|| conflict("There is no internet speed test in Phoniquiti's settings.".into()))?;
+    let speed = speed.ok_or_else(|| conflict("There is no internet speed test in PhoniFi's settings.".into()))?;
     let test = speed.begin(true).await.map_err(|no| match no {
         No::AlreadyRunning => conflict("An internet speed test is already running.".into()),
         No::Because(why) => conflict(why),
