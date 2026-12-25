@@ -20,9 +20,9 @@ nicely, over SSH, and draws the picture.
 ![A day of the internet, with an outage in the night](docs/images/internet.png)
 
 > **Status:** early. It runs at one home, on firmware V4.3.3.200. Everything
-> that reads has been used there. The buttons are tested against a pretend
-> router only: none has been pressed on a real one yet, and the page says so
-> before it asks.
+> that reads has been used there. Of the buttons, the lights and the ports have
+> been used on a real router. The others are tested against a pretend one only,
+> and the page says so before it asks.
 
 ## Why "PhoniFi"?
 

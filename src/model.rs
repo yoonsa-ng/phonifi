@@ -784,7 +784,7 @@ pub struct Outage {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EventKind {
-    /// A device joined; `is_new` devices get `NewDevice` instead.
+    /// A device joined. The first time ever, it gets `NewDevice` instead.
     Joined,
     Left,
     /// Moved between the router and a satellite.

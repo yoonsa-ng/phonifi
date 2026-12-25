@@ -88,7 +88,8 @@ impl Roster {
         let mut absent: HashMap<Mac, Seen> = std::mem::take(&mut self.devices);
         for c in clients {
             let Some(mut d) = absent.remove(&c.mac) else {
-                if self.settled && c.is_new {
+                // It stays new until the owner says otherwise, but is news once.
+                if self.settled && c.is_new && c.first_seen == Some(now) {
                     tell(EventKind::NewDevice, c.mac, format!("New device: {}", c.name));
                 } else if self.settled {
                     tell(EventKind::Joined, c.mac, format!("{} joined", c.name));

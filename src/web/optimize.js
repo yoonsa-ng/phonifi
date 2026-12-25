@@ -61,7 +61,7 @@ export async function openPlan(at) {
     ...plan.bands.map((b) => el("p", "", b.text)),
     comparison(plan.bands),
     ...(changes.length ? warnings(changes) : []),
-    changes.length > 0 && known && !known.tested && el("p", "untested", "This has not been tried on a real router yet."),
+    changes.length > 0 && known && !known.tested.channels && el("p", "untested", "This has not been tried on a real router yet."),
     el("p", "soft", `From the scan at ${at(plan.at)}.${changes.length ? " Nothing changes until you press Apply." : ""}`),
     reason, problem);
 

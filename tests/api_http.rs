@@ -520,7 +520,8 @@ async fn whether_the_internet_answered() {
     assert_eq!((&v["outages"][0]["ms_before"], &v["outages"][0]["ms_after"]), (&json!(20.0), &json!(30.0)));
     let v = n.get("/api/timeline?hours=1").await.json();
     assert_eq!(v["internet"], json!([{"from": t + 10, "to": t + 25, "fault": "provider"}]));
-    assert_eq!(v["unwatched"]["internet"][0]["to"], json!(t.div_euclid(300) * 300));
+    // The first minute that was watched is the one before `t`.
+    assert_eq!(v["unwatched"]["internet"][0]["to"], json!((t - 60).div_euclid(300) * 300));
 }
 
 #[tokio::test]

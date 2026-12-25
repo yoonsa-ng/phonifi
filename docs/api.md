@@ -321,7 +321,8 @@ Largest deduction first. The rules are in `src/score.rs`.
 {"enabled": {"disconnect": true, "reboot_satellite": false, "reboot_router": false,
              "lights": true, "ports": false, "block": true, "channels": true},
  "needs_script": false,
- "tested": false,
+ "tested": {"disconnect": false, "reboot_satellite": false, "reboot_router": false,
+            "lights": true, "ports": true, "block": false, "channels": false},
  "wait_until": {"router": null, "satellites": {"00:00:5e:00:53:10": 1768440300}},
  "counts": {"satellite_reboots": 1, "router_reboots": 0, "disconnects": 3, "walks_saved": 1},
  "actions": [Action, ...]}
@@ -329,9 +330,9 @@ Largest deduction first. The rules are in `src/score.rs`.
 
 Newest first; `limit` is 1 to 500. `wait_until`: a reboot is refused until
 then, because one was sent a moment ago. While the router reboots, the time
-given for the satellites is the latest possible one, 10 minutes. `tested` is
-false until the buttons have been tried on a real router; the page says so
-before it asks. `needs_script`: the script on the router is too old for
+given for the satellites is the latest possible one, 10 minutes. `tested`:
+whether a button has been used on a real router: the one this was written on,
+or, with success, this one. If not, the page says so before it asks. `needs_script`: the script on the router is too old for
 lights, ports and blocking. The other buttons work with it.
 
 The `kind` of an action is `disconnect`, `reboot_satellite`, `reboot_router`,

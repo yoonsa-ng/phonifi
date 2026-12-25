@@ -38,8 +38,9 @@ const MOVED_S: i64 = 120;
 /// If the router does not say whether it changed a channel, its polls do, by
 /// then. Before it uses a channel with radar on it, it listens for a minute.
 const ARRIVED_BY: Duration = Duration::from_secs(100);
-/// Whether the buttons have been tried on a real router.
-const TESTED: bool = false;
+/// These buttons have been used on a real router. For the others the page says
+/// that they have not, until they work here for the first time.
+const TRIED: [ActionKind; 4] = [ActionKind::LightsOff, ActionKind::LightsOn, ActionKind::PortOff, ActionKind::PortOn];
 
 // What an action says about itself while nothing is decided. The store has no
 // other place for it, so a restart reads it back from there.
@@ -126,6 +127,10 @@ pub type Sending<'a> = Pin<Box<dyn Future<Output = Result<(), NotDone>> + Send +
 /// Carries an order to the router: the real one over SSH, or the demo's.
 pub trait Commander: Send + Sync {
     fn send(&self, order: Order) -> Sending<'_>;
+    /// What works on an invented router proves nothing.
+    fn is_real(&self) -> bool {
+        true
+    }
 }
 
 /// Refuses everything. For tests.
@@ -955,9 +960,12 @@ fn read_order(button: Button, body: &[u8]) -> Result<Order, Refusal> {
 
 async fn list(State(s): State<AppState>, params: Params) -> Answer {
     let limit = api::number(&api::readable(params)?, "limit", 50, 1..=500)?;
-    let (counts, actions) =
-        api::history(&s, move |store| Ok((store.action_counts()?, store.actions(limit as u32)?))).await?;
+    let (counts, actions, worked) =
+        api::history(&s, move |store| Ok((store.action_counts()?, store.actions(limit as u32)?, store.worked()?)))
+            .await?;
     let c = &s.controls;
+    let real = c.commander.is_real();
+    let tested = |kinds: &[ActionKind]| kinds.iter().any(|k| TRIED.contains(k) || real && worked.contains(k));
     let now = api::now();
     let (known, needs_script) = {
         let live = s.live.borrow();
@@ -982,7 +990,15 @@ async fn list(State(s): State<AppState>, params: Params) -> Answer {
         },
         // Lights, ports and blocking need a newer script on the router.
         "needs_script": needs_script,
-        "tested": TESTED,
+        "tested": {
+            "disconnect": tested(&[ActionKind::Disconnect]),
+            "reboot_satellite": tested(&[ActionKind::RebootSatellite]),
+            "reboot_router": tested(&[ActionKind::RebootRouter]),
+            "lights": tested(&[ActionKind::LightsOff, ActionKind::LightsOn]),
+            "ports": tested(&[ActionKind::PortOff, ActionKind::PortOn]),
+            "block": tested(&[ActionKind::Block, ActionKind::Unblock]),
+            "channels": tested(&[ActionKind::Channel]),
+        },
         "wait_until": {"router": router, "satellites": satellites},
         "counts": counts,
         "actions": actions,

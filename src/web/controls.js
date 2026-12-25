@@ -437,7 +437,7 @@ function askFirst(kind, target, onSent) {
   const targetName = target ? target.name : "";
   const warning = el("div", "confirm");
   const body = el("div", "confirm", warning);
-  if (!known.tested) body.append(el("p", "untested", "This button has not been tried on a real router yet."));
+  if (!known.tested[KINDS[kind].setting || kind]) body.append(el("p", "untested", "This button has not been tried on a real router yet."));
   const problem = el("p", "problem");
   problem.setAttribute("role", "alert");
   body.append(problem);

@@ -149,6 +149,9 @@ impl Commander for DemoCommander {
     fn send(&self, order: Order) -> Sending<'_> {
         Box::pin(async move { self.at(chrono::Utc::now().timestamp(), order) })
     }
+    fn is_real(&self) -> bool {
+        false
+    }
 }
 
 impl Source for DemoSource {

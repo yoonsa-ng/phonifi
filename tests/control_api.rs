@@ -1090,7 +1090,8 @@ async fn the_list_is_as_documented() {
             "enabled": {"disconnect": true, "reboot_satellite": true, "reboot_router": true,
                         "lights": true, "ports": true, "block": true, "channels": true},
             "needs_script": false,
-            "tested": false,
+            "tested": {"disconnect": false, "reboot_satellite": false, "reboot_router": false,
+                       "lights": true, "ports": true, "block": false, "channels": false},
             "wait_until": {"router": null, "satellites": {}},
             "counts": {"satellite_reboots": 0, "router_reboots": 0, "disconnects": 0, "walks_saved": 0},
             "actions": []
@@ -1106,6 +1107,10 @@ async fn the_list_is_as_documented() {
         json!({"id": 1, "at": n.action(1).at, "kind": "disconnect", "mac": TV, "name": "Upstairs", "outcome": "done",
                "detail": null, "finished_at": null, "walk_saved": false})
     );
+    // It has worked here, so it is no longer new. One that failed still is.
+    n.store.save_action(&old(ActionKind::Block, Some(TV), 900, ActionOutcome::Failed)).unwrap();
+    let tested = n.list().await["tested"].clone();
+    assert_eq!((&tested["disconnect"], &tested["block"]), (&json!(true), &json!(false)));
     let get = |q: &'static str| n.send_from("127.0.0.1", q, &[], "");
     assert_eq!(get("GET /api/actions?limit=2").await.1["actions"].as_array().unwrap().len(), 2);
     for bad in ["GET /api/actions?limit=0", "GET /api/actions?limit=501", "GET /api/actions?limit=x"] {

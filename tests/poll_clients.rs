@@ -398,6 +398,15 @@ fn a_new_device() {
     assert_eq!(w.new_events(), ["New device: VISITOR"]);
     assert!(client(&w.steps(5), phone(0x33)).is_new);
 
+    // It goes and comes back: still marked as new, but no longer news.
+    let visitor = w.poll.stations.pop().unwrap();
+    w.steps(60);
+    w.poll.stations.push(visitor);
+    assert!(client(&w.step(), phone(0x33)).is_new);
+    let events = w.new_events();
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert!(events[0].ends_with(" left") && events[1].ends_with(" joined"), "{events:?}");
+
     // Acknowledged.
     w.memory().devices.get_mut(&phone(0x33)).unwrap().is_new = false;
     assert!(!client(&w.steps(6), phone(0x33)).is_new);

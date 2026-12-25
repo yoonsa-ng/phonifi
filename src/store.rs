@@ -6,7 +6,7 @@ use crate::model::*;
 use anyhow::{bail, Context};
 use rusqlite::{params, Connection, ErrorCode, OpenFlags, OptionalExtension, Row, ToSql};
 use serde::{de::DeserializeOwned, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -519,6 +519,18 @@ impl Store {
     }
 
     /// Newest first.
+    /// The kinds of action that have worked at least once.
+    pub fn worked(&self) -> anyhow::Result<HashSet<ActionKind>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached("SELECT DISTINCT kind FROM actions WHERE outcome = 'done'")?;
+        let mut rows = q.query([])?;
+        let mut out = HashSet::new();
+        while let Some(r) = rows.next()? {
+            out.insert(from_text(r.get(0)?)?);
+        }
+        Ok(out)
+    }
+
     pub fn actions(&self, limit: u32) -> anyhow::Result<Vec<Action>> {
         let conn = self.conn();
         let mut q = conn.prepare_cached(
