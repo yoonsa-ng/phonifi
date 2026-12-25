@@ -6,7 +6,7 @@
   --accent: #338ced; --on-accent: #fff; --focus: #6aabf1;
   /* Charts: 1 is what the radios claim, 2 what was measured, 3 anything else.
      Checked for colour blindness on --card in both themes. */
-  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888;
+  --series-1: #338ced; --series-2: #e76624; --series-3: #00a888; --series-4: #d28e05; --series-5: #e24d8b;
   /* States. Always with a word beside them, never colour alone. */
   --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d;
   --good-text: #53c556; --warning-text: #fbb315; --serious-text: #f18a59; --critical-text: #ff8585;
@@ -18,7 +18,7 @@
   --page: #f4f6f8; --card: #fff; --raised: #f0f3f6; --line: #e1e5ea; --line-strong: #bcc4cd;
   --text: #191d22; --soft: #5b6570;
   --accent: #2370cd; --on-accent: #fff; --focus: #2370cd;
-  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894;
+  --series-1: #257de0; --series-2: #f47230; --series-3: #00b894; --series-4: #f2a600; --series-5: #ee7fac;
   --good-text: #006c10; --warning-text: #7d5300; --serious-text: #a03f0c; --critical-text: #b3261e;
   --alert: #fdecea;
 }

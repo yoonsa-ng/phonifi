@@ -15,12 +15,20 @@ function signalRank(c) {
   return s && s.level * 1000 + (has(c.signal_dbm) ? c.signal_dbm + 200 : c.signal_score);
 }
 
-/** `value` is what to sort by. `down`: the first press puts the highest on top. */
+/** What the link can carry, in Mbps. */
+const rate = (c) => c.tx_mbps ?? c.rx_mbps;
+
+/** What it moves now, both ways together, or null if nobody counts it. */
+function flow(c) {
+  return has(c.to_mbps) || has(c.from_mbps) ? (c.to_mbps ?? 0) + (c.from_mbps ?? 0) : null;
+}
+
+/** `value` is what to sort by, `then` what comes after it. `down`: the first press puts the highest on top. */
 const COLUMNS = [
   { key: "name", title: "Name", value: (c) => (c.name_source === "mac" ? null : c.name) },
   { key: "place", title: "Connected to", value: (c) => placeOf(c) },
-  { key: "link", title: "Link", value: linkText },
-  { key: "speed", title: "Mbps to / from it", value: (c) => c.tx_mbps ?? c.rx_mbps, down: true },
+  { key: "link", title: "Link", value: linkText, then: (a, b) => (rate(b) ?? -1) - (rate(a) ?? -1) },
+  { key: "speed", title: "Mbps now", value: flow, down: true },
   { key: "signal", title: "Signal", value: signalRank, down: true },
   { key: "time", title: "Connected for", value: (c) => (stay(c) ? stay(c).seconds : null) },
 ];
@@ -48,11 +56,11 @@ const compareText = new Intl.Collator([], { numeric: true, sensitivity: "base" }
 
 /** Missing values come last in both directions. */
 function compare(a, b) {
-  const { value } = COLUMNS.find((x) => x.key === choice.sort) || COLUMNS[0];
+  const { value, then } = COLUMNS.find((x) => x.key === choice.sort) || COLUMNS[0];
   const [x, y] = [value(a), value(b)];
   if (has(x) !== has(y)) return has(x) ? -1 : 1;
   const order = !has(x) ? 0 : typeof x === "string" ? compareText(x, y) : x - y;
-  return (choice.down ? -order : order) || compareText(a.name, b.name) || (a.mac < b.mac ? -1 : 1);
+  return (choice.down ? -order : order) || (then && then(a, b)) || compareText(a.name, b.name) || (a.mac < b.mac ? -1 : 1);
 }
 
 function matches(c) {
@@ -91,7 +99,10 @@ function newRow(mac) {
     know: button("I know it", () => acknowledge([mac]), "quiet"),
     place: el("bdi", "name"),
     link: el("span"),
-    speed: el("span"),
+    rate: el("span", "about rate"),
+    to: el("span", "to"),
+    from: el("span", "from"),
+    quiet: el("span", "about"),
     bars: signalBars(),
     signal: el("span"),
     time: el("span"),
@@ -101,8 +112,10 @@ function newRow(mac) {
   r.seen.title = "The router does not say, so this is how long Phoniquiti has seen it";
   r.open = button(r.name, () => openDevice(mac), "open");
   const who = el("div", "who", el("div", "", r.open, r.isNew, r.isPrivate, r.about, r.explain), r.know);
-  const speed = el("span", "", r.speed, el("span", "unit", " Mbps"));
-  const contents = [who, r.place, r.link, speed, el("span", "strength", r.bars, r.signal), el("span", "", r.time, r.seen)];
+  r.flow = el("span", "flow", r.to, " ", r.from, el("span", "unit", " Mbps"));
+  r.rate.title = "What the link can carry to and from it, not what is in use now";
+  const link = el("span", "", r.link, r.rate);
+  const contents = [who, r.place, link, el("span", "", r.flow, r.quiet), el("span", "strength", r.bars, r.signal), el("span", "", r.time, r.seen)];
   r.row = el("tr", "", ...contents.map((content, i) => el("td", COLUMNS[i].key, content)));
   // As a card, the row would lose its meaning for screen readers.
   r.row.setAttribute("role", "row");
@@ -125,7 +138,14 @@ function fillRow(r, c) {
   put(r.place, placeOf(c));
   put(r.link, linkText(c));
   const speeds = [c.tx_mbps, c.rx_mbps];
-  put(r.speed, speeds.some(has) ? speeds.map((n) => (has(n) ? fmt.number(n) : "–")).join(" / ") : "");
+  put(r.rate, speeds.some(has) ? `${[...new Set(speeds.filter(has))].map(fmt.number).join(" / ")} Mbps` : "");
+  const now = flow(c);
+  r.flow.hidden = !has(now);
+  r.row.cells[3].classList.toggle("unsaid", !has(now));
+  r.flow.classList.toggle("idle", has(now) && now < 0.05);
+  put(r.to, has(c.to_mbps) ? `↓ ${fmt.rate(c.to_mbps)}` : "↓ –");
+  put(r.from, has(c.from_mbps) ? `↑ ${fmt.rate(c.from_mbps)}` : "↑ –");
+  put(r.quiet, has(now) ? "" : c.satellite ? "Satellites do not say" : "Not counted");
   const s = signal(c);
   r.bars.toggleAttribute("hidden", !s);
   r.bars.dataset.level = s ? s.level : 0;
@@ -175,7 +195,7 @@ export function mountClients({ heading, tools, body }) {
     th.setAttribute("role", "columnheader");
     return th;
   });
-  titles[3].title = "What the link can carry, not what is in use now";
+  titles[3].title = "What it moves now: ↓ to it, ↑ from it";
   const table = el("table", "", el("thead", "", el("tr", "", ...titles)), el("tbody"));
   const tbody = table.tBodies[0];
   table.setAttribute("aria-labelledby", heading.id);

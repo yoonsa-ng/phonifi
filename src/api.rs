@@ -1,7 +1,9 @@
 //! The web server: JSON API and the embedded page. `docs/api.md` is the
 //! contract.
 
+mod alerts;
 mod past;
+mod stats;
 
 use crate::config::ServerConfig;
 use crate::control::{self, Controls};
@@ -69,6 +71,8 @@ pub fn router(state: AppState) -> anyhow::Result<Router> {
         .route("/api/devices/{mac}/acknowledge", post(acknowledge))
         .route("/api/devices/{mac}/label", post(label))
         .merge(past::routes())
+        .merge(alerts::routes())
+        .merge(stats::routes())
         .merge(speedtest::routes())
         .merge(internet::routes())
         .merge(control::routes())
@@ -114,6 +118,9 @@ fn web_page() -> Router<AppState> {
         "/path.js", JS, "path.js";
         "/people.js", JS, "people.js";
         "/active.js", JS, "active.js";
+        "/alerts.js", JS, "alerts.js";
+        "/stats.js", JS, "stats.js";
+        "/stats.css", CSS, "stats.css";
         "/backhaul.css", CSS, "backhaul.css";
         "/backhaul.js", JS, "backhaul.js";
         "/clients.css", CSS, "clients.css";

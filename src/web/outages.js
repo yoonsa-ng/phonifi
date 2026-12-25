@@ -1,5 +1,5 @@
 // The outage log and the list of events.
-import { arrange, ask, button, chip, el, fmt, has, live, name, onState, put, svg, whileOn } from "./core.js";
+import { arrange, ask, button, chip, el, fmt, has, here, live, name, onState, put, svg, whileOn } from "./core.js";
 import { newStrip, stripLegend } from "./chart.js";
 
 const LISTS_EVERY_MS = 30000;
@@ -296,11 +296,13 @@ const ICONS = {
   router_unreachable: "M8 2l6.5 11.5h-13zM8 6.5v3.2M8 11.6v.1",
   router_back: "M8 2a6 6 0 1 0 .01 0M5.3 8.2l2 2 3.4-4",
   router_restarted: "M12.6 5.2A5.6 5.6 0 1 0 13.6 8M13 2v3.4H9.6",
+  router_hot: "M6.5 9.2V3.5a1.5 1.5 0 0 1 3 0v5.7a3 3 0 1 1-3 0zM8 6v5.5M12 3.5h2M12 6h2",
+  router_cooled: "M6.5 9.2V3.5a1.5 1.5 0 0 1 3 0v5.7a3 3 0 1 1-3 0zM8 10v1.5",
   internet_out: "M8 2a6 6 0 1 0 .01 0M5.7 5.7l4.6 4.6M10.3 5.7l-4.6 4.6",
   internet_back: "M8 2a6 6 0 1 0 .01 0M5.3 8.2l2 2 3.4-4",
   action: "M5 7V3.2a1.2 1.2 0 0 1 2.4 0V7M7.4 7V5.8a1.2 1.2 0 0 1 2.4 0V7.4M9.8 7.4a1.2 1.2 0 0 1 2.4 0v2.8a4 4 0 0 1-4 4 4.4 4.4 0 0 1-3.8-2.3L3 9.4a1.1 1.1 0 0 1 2-1z",
 };
-const icon = (kind) =>
+export const icon = (kind) =>
   svg("svg", { class: `icon ${kind}`, viewBox: "0 0 16 16", width: 16, height: 16, "aria-hidden": "true" },
     svg("path", { d: ICONS[kind] || "M8 7.9v.2" }));
 
@@ -315,9 +317,12 @@ const FILTERS = {
   all: { label: "Everything", keep: () => true, none: "Nothing has happened yet." },
   units: { label: "Outages and reboots", keep: ofUnits, none: "No outage and no reboot." },
   devices: { label: "Devices", keep: (e) => !ofUnits(e), none: "Nothing from the devices." },
+  moves: { label: "Moves between units", keep: (e) => e.kind === "moved", none: "Nobody moved." },
 };
+/** What one device did, in this order: [kind, one, several]. */
+const COUNTED = [["joined", "join", "joins"], ["left", "leave", "leaves"], ["moved", "move", "moves"]];
 
-function dayTitle(ts) {
+export function dayTitle(ts) {
   const midnight = (date) => date.setHours(0, 0, 0, 0);
   // Rounded, because a day can have 23 or 25 hours.
   const ago = Math.round((midnight(new Date(live.state.freshness.now * 1000)) - midnight(new Date(ts * 1000))) / 864e5);
@@ -371,10 +376,17 @@ function mountEvents({ panel: { section, tools, body }, page, lines: few }) {
     lines += 30;
     getMore();
   }, "quiet");
-  body.append(list, note, more);
+  const steps = el("p", "total");
+  steps.hidden = true;
+  body.append(steps, list, note, more);
 
+  let of = null; // the device that the page is about
   const load = keepLoading(page, body, async () => {
-    all = (await ask(`/api/events?limit=${limit}`)).events;
+    const { arg } = here();
+    const { events } = await ask(`/api/events?limit=${limit}${arg ? `&mac=${arg}` : ""}`);
+    if (arg !== here().arg) return; // the next round asks again
+    if (arg !== of) [of, lines] = [arg, few];
+    all = events;
     draw();
   });
   /** Most visits need only the newest. The rest comes when somebody asks. */
@@ -415,7 +427,10 @@ function mountEvents({ panel: { section, tools, body }, page, lines: few }) {
     let hidden = 0;
     kept.start();
     const sections = [];
-    for (const day of group(all.filter(FILTERS[filter].keep), filter === "all")) {
+    pick.hidden = Boolean(of);
+    // About one device, every step counts.
+    const wanted = of ? all : all.filter(FILTERS[filter].keep);
+    for (const day of group(wanted, filter === "all" && !of)) {
       const shown = day.lines.slice(0, room);
       room -= shown.length;
       hidden += day.lines.length - shown.length;
@@ -427,7 +442,11 @@ function mountEvents({ panel: { section, tools, body }, page, lines: few }) {
     arrange(list, sections);
     const cut = all.length >= limit;
     more.hidden = !hidden && !(cut && limit < MOST);
-    put(note, !sections.length && !(cut && limit < MOST) ? FILTERS[filter].none
+    const counts = COUNTED.map(([kind, ...words]) => [all.filter((e) => e.kind === kind).length, words]).filter(([n]) => n);
+    put(steps, of && counts.length
+      ? `${counts.map(([n, words]) => fmt.plural(n, ...words)).join(", ")} since ${fmt.dateTime(all[all.length - 1].at)}.` : "");
+    steps.hidden = !steps.textContent;
+    put(note, !sections.length && !(cut && limit < MOST) ? (of ? "Nothing has happened with this device yet." : FILTERS[filter].none)
       : !hidden && cut ? `These are the newest ${fmt.number(limit)}. Older ones are not listed.` : "");
     note.hidden = !note.textContent;
   };

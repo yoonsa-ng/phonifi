@@ -292,6 +292,56 @@ impl Store {
         Ok(out)
     }
 
+    /// The same by steps: device, number of the step from `from` on, bytes to
+    /// and from it.
+    pub fn usage_steps(&self, from: Ts, step: i64) -> anyhow::Result<Vec<(Mac, i64, u64, u64)>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached(
+            "SELECT mac, (ts - ?1) / ?2, sum(tx_bytes), sum(rx_bytes) FROM device_slots
+             WHERE ts >= ?1 AND tx_bytes IS NOT NULL GROUP BY 1, 2",
+        )?;
+        let mut rows = q.query([from, step])?;
+        let mut out = vec![];
+        while let Some(r) = rows.next()? {
+            let bytes = |i| Ok::<_, rusqlite::Error>(u64::try_from(r.get::<_, i64>(i)?).unwrap_or(0));
+            out.push((r.get::<_, String>(0)?.parse()?, r.get(1)?, bytes(2)?, bytes(3)?));
+        }
+        Ok(out)
+    }
+
+    /// What went through the internet jack, by steps like `usage_steps`: down
+    /// and up, in bytes. Worked out from the average of each minute.
+    pub fn internet_steps(&self, from: Ts, step: i64) -> anyhow::Result<Vec<(i64, u64, u64)>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached(
+            "SELECT (ts - ?1) / ?2, total(down_avg), total(up_avg) FROM router_minutes
+             WHERE ts >= ?1 AND (down_avg IS NOT NULL OR up_avg IS NOT NULL) GROUP BY 1",
+        )?;
+        let bytes = |mbps: f64| (mbps * 60.0 * 1e6 / 8.0) as u64;
+        let rows = q.query_map([from, step], |r| Ok((r.get(0)?, bytes(r.get(1)?), bytes(r.get(2)?))))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// The events that `/api/alerts` is made of, oldest first: about the
+    /// router, new devices, and all of the watched ones.
+    pub fn alert_events(&self, from: Ts) -> anyhow::Result<Vec<Event>> {
+        let conn = self.conn();
+        let mut q = conn.prepare_cached(
+            "SELECT at, kind, mac, text FROM events WHERE at >= ?1 AND (
+                 kind IN ('router_unreachable', 'router_back', 'router_restarted', 'router_hot', 'router_cooled', 'new_device')
+                 OR kind IN ('joined', 'left', 'moved') AND mac IN (SELECT mac FROM labels WHERE watched = 1))
+             ORDER BY at, id",
+        )?;
+        let mut rows = q.query([from])?;
+        let mut out = vec![];
+        while let Some(r) = rows.next()? {
+            let mac: Option<String> = r.get(2)?;
+            let mac = mac.map(|m| m.parse()).transpose()?;
+            out.push(Event { at: r.get(0)?, kind: from_text(r.get(1)?)?, mac, text: r.get(3)? });
+        }
+        Ok(out)
+    }
+
     /// Changes what the owner says about a device. Who does that knows it.
     /// `false`: no such device.
     pub fn set_label(&self, mac: &Mac, change: LabelChange, now: Ts) -> anyhow::Result<bool> {

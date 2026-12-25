@@ -370,6 +370,8 @@ pub struct RouterView {
     pub cpu_pct: Option<f32>,
     pub mem_pct: Option<f32>,
     pub temperature_c: Option<f32>,
+    /// It has been at 90 °C or more, and has not cooled down since.
+    pub hot: bool,
     /// What went through the internet jack since the poll before.
     pub down_mbps: Option<f32>,
     pub up_mbps: Option<f32>,
@@ -732,6 +734,8 @@ pub enum EventKind {
     RouterBack,
     /// The router started again, by itself or because somebody asked.
     RouterRestarted,
+    RouterHot,
+    RouterCooled,
     InternetOut,
     InternetBack,
     /// Somebody pressed a button on the page.

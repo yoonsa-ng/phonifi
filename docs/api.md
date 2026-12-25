@@ -83,6 +83,8 @@ known data and must be shown greyed out, with `freshness.error`.
   if nothing is plugged in. `own_pct` and `others_pct` say for how much of the
   time the channel is taken, by the router's own traffic and by everybody
   else's, which can include that of a satellite.
+- `router.hot`: it has been at 90 °C or more for a minute and has not been
+  below 85 °C for a minute since.
 - `temperature_c`, the speeds, `ports` and the numbers in `radios` need the
   router script of 0.0.0.6 or later. Before that they are null or empty.
 - Clients are sorted by name. A satellite is not a client.
@@ -99,6 +101,21 @@ first. `hours` is 1 to 720. More than 1500 points are merged into equal steps
 ### `GET /api/events?limit=100`
 `{"events": [Event, ...]}`, newest first. `limit` is 1 to 2000. `from` and `to`
 narrow it to a time, `mac` to one device or satellite.
+
+### `GET /api/alerts?days=30`
+What the owner would want to have been told, newest first, each trouble once:
+```json
+{"days": 30, "alerts": [{"at": 1768400000, "kind": "internet_out", "level": "critical",
+  "ended_at": 1768400360, "ongoing": false, "mac": null,
+  "text": "The internet went out beyond the router: the modem or the provider", "more": null}]}
+```
+
+`days` is 1 to 365. `kind`: `satellite_out`, `internet_out` (a minute or
+longer), `router_unreachable`, `router_restarted`, `router_hot`, `watched_gone`
+(two minutes or longer) or `new_device`. `level`: `critical`, `warning` or
+`info`. If `ended_at` is null and `ongoing` false, it has no length, or nobody
+saw its end. A restart, and the internet that is gone with it, belong to the
+router's silence.
 
 ### `GET /api/devices?days=30`
 `{"devices": [{"mac", "name", "kind", "owner", "watched", "first_seen", "last_seen"}, ...]}`:
@@ -122,6 +139,21 @@ jacks to itself. `404` for a device never seen.
 `{"hours", "devices": [{"mac", "name", "kind", "owner", "tx_bytes", "rx_bytes"}]}`,
 the busiest first. `tx_bytes` went to the device. `hours` is 1 to 720. What
 moved on a satellite is not in it.
+
+### `GET /api/usage/history?hours=24&utc_offset_min=60`
+The same hour by hour, and what went through the internet jack:
+```json
+{"hours": 24, "from": 1768356000, "step_s": 3600, "count": 24,
+ "internet": {"down_bytes": 9100000000, "up_bytes": 800000000, "steps": [[410000000, 32000000], null, ...]},
+ "devices": [{"mac": "...", "name": "...", "kind": "tv", "owner": null,
+              "tx_bytes": 5200000000, "rx_bytes": 210000000, "steps": [[380000000, 9000000], null, ...]}]}
+```
+
+A step is an hour for up to 24 hours, six hours for up to 7 days, and a day
+beyond that; the last one is still going on. With `utc_offset_min`, the
+minutes that the reader's clock is ahead of UTC (-840 to 840), days begin at
+the reader's midnight. A step without data is null. The internet's bytes are
+worked out from the average speed of each minute.
 
 ### `GET /api/moment?at=1768440000`
 How it was in the five minutes that `at` lies in:
@@ -153,11 +185,13 @@ percent of the time, all as `min`, `avg` and `max`.
 {"enabled": true, "checks": ["1.1.1.1:443", "8.8.8.8:443"], "every_s": 10,
  "from": 1768353660, "to": 1768440060, "step_s": 60,
  "points": [{"ts": 1768440000, "tries": 6, "failed": 0, "ms": {"min": 9.1, "avg": 10.4, "max": 13.0}}],
- "outages": [{"id": 3, "started_at": 1768400000, "ended_at": 1768400360, "fault": "provider"}],
+ "outages": [{"id": 3, "started_at": 1768400000, "ended_at": 1768400360, "fault": "provider",
+              "ms_before": 10.2, "ms_after": 11.0}],
  "summary": {"watched_s": 86400, "out_s": 360, "ms": 10.6}}
 ```
 
-`hours` is 1 to 720.
+`hours` is 1 to 720. `ms_before` and `ms_after` are the average answers in the
+five minutes on either side of the outage, or null if there were none.
 
 ### `GET /api/timeline?hours=24`
 Who was where and what was out, as stretches of time: `internet` (`fault`; null

@@ -46,25 +46,32 @@ the memo.
   surprise
 - **Internet health** — a check every few seconds, a strip of the day in green
   and red, and a verdict: the router, the cable to the modem, or your provider
+- **Alerts** — a satellite or the internet that went out, a router that got too
+  hot, a device nobody has seen before: one list, newest first, with a count of
+  what came since you last looked
+- **Statistics** — the last day, week or month of internet traffic, of data by
+  device and of every radio, all under one pointer
 - **Timeline** — the internet, the router, the satellites and every device over
-  one line of time, so you see what went out together
+  one line of time, so you see what went out together;
+  pick one device and it lists every arrival, departure and move of it
 - **A page for every device** — its way to the internet with every link on it,
   then its signal, its traffic, its satellite's link and the internet over one
   line of time, so the guilty one gives itself away
 - **People** — say whose a device is, and see who has what connected
 - **Watched devices** — pick those that must not vanish, such as a camera or
   the storage, and every page says so when one does
-- **Most active devices** and **Worth a look** — who moves the data, and what
+- **Most active devices**, right now or over a day, and **Worth a look** — who moves the data, and what
   could be better: a cable that links too slowly, a weak signal, a crowded
   channel
 - **Wi-Fi crowding** — how busy each channel is, how much of that is the
   router itself, and how many other networks it hears
 - **Ports** — every jack with its speed, its traffic and who is plugged in, now
   and in the last days; a tired cable that links at 100 Mbit/s stands out
-- **Outage log** — every satellite drop timestamped; when the other room
-  goes dark, there's a record of exactly when and for how long
-- **Client table** — per-client link rate, signal and radio, with
-  never-seen-before devices flagged
+- **Outage log** — every satellite drop and every internet outage timestamped;
+  when the other room goes dark, there's a record of exactly when and for how
+  long
+- **Client table** — what each device moves right now, its link rate, signal and
+  radio, with never-seen-before devices flagged
 - **Devices by what they are** — phones, printers, lamps, told apart by what
   they say about themselves, their names and their makers, not by the router's
   guesses; give any of them your own name and type right on the page

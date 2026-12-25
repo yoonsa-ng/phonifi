@@ -12,7 +12,7 @@ const RANGES = [
 /** Devices' places are saved every five minutes. */
 const SLOT_S = 300;
 /** What is worth a tall mark. The rest is somebody coming or going. */
-const TROUBLE = ["satellite_state", "router_unreachable", "router_restarted", "internet_out"];
+const TROUBLE = ["satellite_state", "router_unreachable", "router_restarted", "router_hot", "internet_out"];
 /** So many events are listed for one moment. */
 const FEW = 6;
 

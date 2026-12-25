@@ -134,22 +134,26 @@ export function crosshair(element, charts, readout, onTime = null) {
     return best;
   }
 
-  /** Brings crosshair, box and the words for screen readers up to date. */
-  function point() {
+  /**
+   * Brings crosshair, box and the words for screen readers up to date. Who was
+   * told the time by somebody else does not pass it on, or two charts would
+   * tell each other for ever.
+   */
+  function point(told = false) {
     for (const c of charts) c.cursor.replaceChildren();
     tip.hidden = cursor === null || silent || !d || !d.points.length;
     if (!d || !d.points.length) return;
     const i = nearest();
     const p = d.points[i];
     const { rows, marks } = readout(p);
-    const time = fmt.dateTime(p.ts) + (d.step > 60 ? ` to ${fmt.time(p.ts + d.step)}` : "");
+    const time = d.step >= 86400 ? fmt.day(p.ts) : fmt.dateTime(p.ts) + (d.step > 60 ? ` to ${fmt.time(p.ts + d.step)}` : "");
     for (const { plot } of charts) {
       plot.setAttribute("aria-valuemin", 0);
       plot.setAttribute("aria-valuemax", d.points.length - 1);
       plot.setAttribute("aria-valuenow", i);
       plot.setAttribute("aria-valuetext", `${time}: ${rows.map((r) => `${r[1]} ${r[2]}`.trim()).join("; ")}`);
     }
-    if (onTime && !silent) onTime(cursor === null ? null : middle(d, p));
+    if (onTime && !silent && !told) onTime(cursor === null ? null : middle(d, p));
     if (cursor === null) return;
 
     const at = x(middle(d, p));
@@ -214,7 +218,7 @@ export function crosshair(element, charts, readout, onTime = null) {
     /** Marks a time, or none, without words. */
     mark(ts) {
       [cursor, silent] = [ts, ts !== null];
-      if (d && x) point();
+      if (d && x) point(true);
     },
   };
 }
@@ -297,9 +301,11 @@ export function rangeButtons(ranges, choose) {
  * `extra`: series for the table only. `above`: an element over the charts.
  * `load(hours, arg)` gives { from, to, step, points, spans } or null if there
  * is nothing. A point has `ts` and, for each field, null or { min, avg, max }.
- * A span has { kind, from, to, text }.
+ * A span has { kind, from, to, text }. `outside`: the buttons for the time are
+ * somewhere else and call `show(range)`; then `tableButton` needs a place too.
+ * `onData` gets what was loaded.
  */
-export function historyPart({ page, label, specs, load, empty, ranges = RANGES, spanHead = "", extra = [], above = null, onTime = null }) {
+export function historyPart({ page, label, specs, load, empty, ranges = RANGES, spanHead = "", extra = [], above = null, onTime = null, outside = false, onData = null }) {
   const charts = specs.map((s) => chart(s.title, s.unit));
   const legends = charts.map((c) => {
     const legend = el("div", "legend");
@@ -375,6 +381,7 @@ export function historyPart({ page, label, specs, load, empty, ranges = RANGES, 
     box.classList.toggle("empty", !d);
     draw();
     table.show(d, wanted.row);
+    if (onData) onData(d);
   }
 
   const asTable = button("Show as a table", () => showTable(table.element.hidden), "quiet");
@@ -383,10 +390,12 @@ export function historyPart({ page, label, specs, load, empty, ranges = RANGES, 
     box.hidden = on;
     asTable.setAttribute("aria-pressed", on);
   }
-  const choices = el("div", "choices", rangeButtons(ranges, (r) => {
+  const show = (r) => {
+    if (r === range) return;
     range = r;
     reload();
-  }), asTable);
+  };
+  const choices = outside ? null : el("div", "choices", rangeButtons(ranges, show), asTable);
   const element = el("div", "history", choices, problem, above, box, table.element);
   showTable(false);
   box.classList.add("empty");
@@ -403,7 +412,7 @@ export function historyPart({ page, label, specs, load, empty, ranges = RANGES, 
     last = arg;
     reload(arg);
   });
-  return { element, reload, mark: cross.mark };
+  return { element, reload, show, mark: cross.mark, tableButton: asTable };
 }
 
 /** The same numbers as a table, newest first. */

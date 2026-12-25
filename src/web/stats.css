@@ -1,0 +1,63 @@
+/* The statistics, and the alerts. */
+#stats-top .body, .ranked { display: grid; gap: .75rem; }
+
+/* A colour for each of the first five devices, and grey for the rest. */
+.fill.s1 { fill: var(--series-1); background: var(--series-1); }
+.fill.s2 { fill: var(--series-2); background: var(--series-2); }
+.fill.s3 { fill: var(--series-3); background: var(--series-3); }
+.fill.s4 { fill: var(--series-4); background: var(--series-4); }
+.fill.s5 { fill: var(--series-5); background: var(--series-5); }
+.fill.rest { fill: var(--line-strong); background: var(--line-strong); }
+.key.sum { background: none; }
+
+.ranked { justify-items: start; margin-top: .5rem; }
+.ranking { width: 100%; }
+.ranking th, .ranking td { padding: .4rem .4rem .4rem 0; vertical-align: top; }
+.ranking tbody th { width: 55%; color: var(--text); font-size: .9375rem; font-weight: 400; text-align: left; }
+.ranking a { color: var(--text); text-decoration: none; }
+.ranking a:hover { text-decoration: underline; }
+.ranking .amount { width: 15%; text-align: right; white-space: nowrap; }
+.ranking td:last-child { font-weight: 600; }
+.ranking .track { display: block; margin-top: .25rem; }
+.ranking .share { display: block; min-width: 2px; height: 6px; border-radius: 2px; }
+
+/* The number beside a page's name. */
+#pages .badge {
+  display: inline-block; min-width: 1.25rem; margin-left: .4rem; padding: 0 .35rem; border-radius: 99px;
+  background: var(--critical); color: #fff; font-size: .75rem; line-height: 1.25rem; text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+#alerts .body, .alert-days { display: grid; gap: .9rem; justify-items: start; }
+.alert-days, .alert-days section { width: 100%; }
+.alert-days h3 { margin-bottom: .2rem; color: var(--soft); font-size: .8125rem; }
+.alert-days ul { margin: 0; padding: 0; list-style: none; }
+.alert {
+  --look: var(--soft);
+  display: grid; grid-template-columns: 4.6rem 1.1rem minmax(0, 1fr) auto; gap: .1rem .6rem; align-items: start;
+  padding: .55rem .6rem; border-top: 1px solid var(--line); border-left: 3px solid transparent;
+}
+.alert.critical { --look: var(--critical-text); }
+.alert.warning { --look: var(--warning-text); }
+.alert.info { --look: var(--accent); }
+.alert.fresh { border-left-color: var(--accent); background: var(--raised); }
+.alert .when, .alert .more { color: var(--soft); }
+.alert .icon {
+  margin-top: .2rem; color: var(--look); fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.alert a { color: var(--text); text-decoration: none; }
+.alert a:hover { text-decoration: underline; }
+.alert .what .chip { margin-left: .5rem; font-size: .75rem; }
+.alert .chip.new { color: var(--text); border-color: var(--accent); }
+.alert .more { font-size: .8125rem; }
+.alert .more:empty { display: none; }
+.alert .end { display: flex; align-items: center; gap: .5rem; }
+
+@media (max-width: 40rem) {
+  #alerts .tools select { min-height: 2.75rem; font-size: 1rem; }
+  .alert { grid-template-columns: 1.1rem minmax(0, 1fr) auto; padding-inline: .4rem; }
+  .alert .when { grid-column: 1 / -1; font-size: .8125rem; }
+  .ranking tbody th { width: 40%; }
+  .ranking th, .ranking td { font-size: .8125rem; }
+}

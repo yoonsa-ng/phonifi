@@ -1,6 +1,7 @@
 //! The poller: raw polls in, snapshots and history out.
 
 mod clients;
+mod heat;
 mod minutes;
 mod names;
 mod radios;
@@ -21,6 +22,7 @@ use crate::model::*;
 use crate::parse::parse_poll;
 use crate::source::{RawPoll, Source, SourceError};
 use clients::{role_of, unit_of, Scene, Unit};
+use heat::Heat;
 use minutes::{Minutes, RouterMinutes, Sample};
 use names::Names;
 use roster::Roster;
@@ -64,6 +66,7 @@ pub struct Engine {
     /// The jacks' counters at the last poll, and the router's clock then.
     traffic: Option<(f64, Vec<PortReport>)>,
     router_minutes: RouterMinutes,
+    heat: Heat,
     slots: Slots,
 
     satellites: Vec<Satellite>,
@@ -131,6 +134,7 @@ impl Engine {
             router_restarted: None,
             traffic: None,
             router_minutes: RouterMinutes::default(),
+            heat: Heat::default(),
             slots: Slots::default(),
             satellites: vec![],
             rates: RateWindow::default(),
@@ -284,6 +288,9 @@ impl Engine {
             }
         }
         self.uptime_s = s.uptime_s.or(self.uptime_s);
+        if let Some((at, kind, text)) = self.heat.read(now, s.temperature_c) {
+            self.record(at, kind, None, text);
+        }
         let ports = self.ports(poll);
         let internet = ports.iter().find(|p| p.internet);
         RouterView {
@@ -297,6 +304,7 @@ impl Engine {
                 .zip(s.mem_total_kb.filter(|t| *t > 0))
                 .map(|(used, total)| used as f32 / total as f32 * 100.0),
             temperature_c: s.temperature_c,
+            hot: self.heat.hot,
             down_mbps: internet.and_then(|p| p.from_mbps),
             up_mbps: internet.and_then(|p| p.to_mbps),
             ports,

@@ -110,18 +110,25 @@ export function every(ms, fn) {
 /** What stands in the bar, in this order: page and title. */
 const PAGES = [
   ["overview", "Overview"],
+  // Second, because on a phone the end of the bar is out of sight.
+  ["alerts", "Alerts"],
   ["devices", "Devices"],
   ["internet", "Internet"],
   ["wifi", "Wi-Fi"],
   ["router", "Router"],
+  ["statistics", "Statistics"],
   ["timeline", "Timeline"],
 ];
 const MAC = /^([0-9a-f]{2}:){5}[0-9a-f]{2}$/;
 
-/** The page in the address. "#/devices/<mac>" is the page "device" about that one. */
+/**
+ * The page in the address. "#/devices/<mac>" is the page "device" about that
+ * one, and "#/timeline/<mac>" is the timeline of only that one.
+ */
 export function here() {
   const [page, about = ""] = location.hash.replace(/^#\/?/, "").toLowerCase().split("/");
   if (page === "devices" && MAC.test(about)) return { page: "device", arg: about };
+  if (page === "timeline" && MAC.test(about)) return { page, arg: about };
   return { page: PAGES.some(([p]) => p === page) ? page : "overview", arg: null };
 }
 
@@ -177,6 +184,16 @@ export function startPages(bar) {
     }
     scrollTo(0, 0);
   });
+}
+
+/** A number beside the name of a page in the bar, or none for 0. `what`: the word for screen readers. */
+export function badge(page, count, what) {
+  const link = document.querySelector(`#pages a[href="#/${page}"]`);
+  if (!link) return;
+  let mark = link.querySelector(".badge");
+  if (!count) return mark && mark.remove();
+  if (!mark) link.append((mark = el("span", "badge", el("span", ""), el("span", "unseen", ` ${what}`))));
+  put(mark.firstChild, count > 99 ? "99+" : String(count));
 }
 
 export function start() {

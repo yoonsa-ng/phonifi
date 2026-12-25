@@ -85,13 +85,6 @@
 #internet-now .state { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .6rem; }
 #internet-now .strips { display: grid; gap: .9rem; }
 #main > .off { display: none; }
-.log { margin: 0; padding: 0; list-style: none; }
-#internet-log .log li {
-  display: grid; grid-template-columns: 8.5rem minmax(0, 1fr) auto; gap: .1rem .75rem; padding: .5rem 0;
-  border-top: 1px solid var(--line);
-}
-#internet-log .when { color: var(--soft); }
-#internet-log .end { display: flex; align-items: center; gap: .5rem; }
 #internet-log .total { font-weight: 600; }
 #internet-speed .hint { margin-top: .5rem; }
 
@@ -136,6 +129,7 @@
 /* The timeline */
 #timeline .body { display: grid; gap: .9rem; }
 #timeline .body > * { min-width: 0; }
+#timeline .tools select { width: auto; max-width: 16rem; }
 #timeline .waiting .lanes, #timeline .body.waiting { opacity: .7; }
 
 @media (max-width: 40rem) {
@@ -147,6 +141,4 @@
   .hop.wireless .hop-line, .hop.critical .hop-line { border-left-style: dotted; }
   .hop-words { justify-content: start; }
   .feed.dated .line { grid-template-columns: 7.6rem 1rem minmax(0, 1fr); }
-  #internet-log .log li { grid-template-columns: minmax(0, 1fr) auto; }
-  #internet-log .when { grid-column: 1 / -1; font-size: .8125rem; }
 }

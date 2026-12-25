@@ -112,7 +112,11 @@ function judge(state, stale, silent) {
     return say("warning", `${partly.length} satellites work only partly`, ...list(partly), " work only partly.");
   }
 
-  const { missing } = state;
+  const { missing, router } = state;
+  if (router.hot) {
+    const now = has(router.temperature_c) ? ` (${Math.round(router.temperature_c)} °C)` : "";
+    return say("warning", "The router is hot", `The router is hot${now}. Give it air, or a cooler place.`);
+  }
   if (missing.length === 1) {
     const [{ name: who, since }] = missing;
     return say("warning", `${who} is not connected`, name(who), ` has not been connected since ${fmt.dateTime(since)}.`);

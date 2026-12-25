@@ -1,6 +1,6 @@
 // Everything over one line of time: the internet, the router, the satellites
 // and every device. What happened as words is in the list below it.
-import { ask, el, FAULTS, put, STATES, whileOn } from "./core.js";
+import { ask, el, FAULTS, here, live, onState, put, STATES, whileOn } from "./core.js";
 import { fillLegend, lanes, rangeButtons } from "./chart.js";
 import { placeLook } from "./device.js";
 
@@ -30,10 +30,35 @@ export function mountTimeline({ tools, body }) {
   const note = el("p", "soft", "Loading…");
   let range = RANGES[0];
   let asked = 0;
-  tools.append(rangeButtons(RANGES, (r) => {
+  // Its choice is in the address, so the list below follows, and it can be kept as a bookmark.
+  const pick = el("select");
+  pick.setAttribute("aria-label", "Whose timeline");
+  pick.addEventListener("change", () => (location.hash = pick.value ? `#/timeline/${pick.value}` : "#/timeline"));
+  tools.append(pick, rangeButtons(RANGES, (r) => {
     range = r;
     load();
   }));
+  let away = []; // devices that are not here now, but were
+  function offer() {
+    if (!live.state) return;
+    const { arg } = here();
+    const all = new Map([...away, ...live.state.clients].map((c) => [c.mac, c.name || c.mac]));
+    if (arg && !all.has(arg)) all.set(arg, arg);
+    const options = [...all].sort((a, b) => a[1].localeCompare(b[1], [], { numeric: true, sensitivity: "base" }));
+    const wanted = JSON.stringify(options);
+    // An open list must not change under the pointer.
+    if (pick.dataset.has !== wanted && document.activeElement !== pick) {
+      pick.dataset.has = wanted;
+      pick.replaceChildren(new Option("Every device", ""), ...options.map(([mac, title]) => new Option(title, mac)));
+    }
+    pick.value = arg || "";
+  }
+  onState(offer);
+  whileOn("timeline", 300000, async () => {
+    offer();
+    away = (await ask("/api/devices?days=30").catch(() => ({ devices: away }))).devices;
+    offer();
+  });
   body.append(legend, note, picture.element);
   picture.element.hidden = true;
 
@@ -67,7 +92,13 @@ export function mountTimeline({ tools, body }) {
       const spans = s.spans.map((x) => ({ ...x, look: LOOKS[x.state], text: STATES[x.state].label }));
       rows.push({ key: s.mac, title: s.name, none, off: "No data", gaps: asked, spans });
     }
-    devices.forEach((d, i) => rows.push({
+    const { arg } = here();
+    const chosen = arg ? devices.filter((d) => d.mac === arg) : devices;
+    if (arg && !chosen.length) {
+      const [{ textContent: title } = {}] = pick.selectedOptions;
+      chosen.push({ mac: arg, name: title, spans: [] });
+    }
+    chosen.forEach((d, i) => rows.push({
       key: d.mac, title: d.name || d.mac, href: `#/devices/${d.mac}`, apart: i === 0, gaps: unwatched.devices,
       spans: d.spans.map((s) => ({ ...s, ...placeLook(s.satellite, satellites) })),
     }));

@@ -29,7 +29,7 @@ const LIMIT: Duration = Duration::from_secs(2);
 const ROUNDS: u32 = 2;
 /// The event about an outage waits this long: the poller needs a while to
 /// notice that the router is gone, and only then the reason is right.
-const TELL_AFTER_S: i64 = 60;
+pub(crate) const TELL_AFTER_S: i64 = 60;
 /// A verdict older than this many rounds is none.
 const OLD_ROUNDS: i64 = 6;
 /// Phoniquiti was off for longer than this: an outage it left open is not
@@ -347,10 +347,34 @@ async fn past(State(s): State<AppState>, params: Params) -> Answer {
     let (minutes, outages) =
         history(&s, move |store| Ok((store.internet_minutes(from, to)?, store.internet_outages(from)?))).await?;
     let summary = summary(&minutes, &outages, from, now);
+    let outages: Vec<_> = outages.into_iter().map(|o| around(o, &minutes)).collect();
     let (step_s, points) = merge(minutes);
     let checks: Vec<String> = config.check.iter().map(|a| a.ip().to_string()).collect();
     Ok(Json(json!({"enabled": true, "checks": checks, "every_s": config.every_s, "from": from, "to": to,
                    "step_s": step_s, "points": points, "outages": outages, "summary": summary})))
+}
+
+/// An outage, and how fast the internet answered around it.
+#[derive(Debug, PartialEq, Serialize)]
+struct Around {
+    #[serde(flatten)]
+    outage: InternetOutage,
+    ms_before: Option<f32>,
+    ms_after: Option<f32>,
+}
+
+/// The averages of the full minutes in the five before and after it.
+fn around(outage: InternetOutage, minutes: &[InternetMinute]) -> Around {
+    let average = |from: Ts, to: Ts| {
+        let first = minutes.partition_point(|m| m.ts < from);
+        let near = minutes[first..].iter().take_while(|m| m.ts + 60 <= to);
+        api::blend(near.map(answers)).map(|v| v.avg)
+    };
+    Around {
+        ms_before: average(outage.started_at - 300, outage.started_at),
+        ms_after: outage.ended_at.and_then(|t| average(t, t + 360)),
+        outage,
+    }
 }
 
 fn answers(m: &InternetMinute) -> (Option<MinAvgMax>, u32) {

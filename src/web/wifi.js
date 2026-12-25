@@ -33,7 +33,7 @@ export function mountWifi(now, past) {
 
   onState((state) => {
     const radios = state.router.radios.filter((r) => has(r.own_pct) || has(r.others_pct) || has(r.channel));
-    const measured = radios.filter((r) => has(r.own_pct) && has(r.others_pct));
+    const measured = measuredRadios(state);
     none.hidden = measured.length > 0;
     about.hidden = past.section.dataset.off = !measured.length;
     arrange(grid, radios.map((r) => {
@@ -46,7 +46,7 @@ export function mountWifi(now, past) {
     const wanted = measured.map((r) => `${r.chip} ${titleOf(r)} ${useOf(r)}`).join("\n");
     if (!wanted || wanted === charted) return;
     charted = wanted;
-    past.body.replaceChildren(charts(measured));
+    past.body.replaceChildren(airCharts(measured, { page: "wifi" }).element);
   });
 }
 
@@ -92,9 +92,13 @@ function newCard() {
   };
 }
 
-function charts(radios) {
+/** The radios that say how busy their channel is. */
+export const measuredRadios = (state) => state.router.radios.filter((r) => has(r.own_pct) && has(r.others_pct));
+
+/** A chart for each of these radios. `options` as in historyPart. */
+export function airCharts(radios, options) {
   return historyPart({
-    page: "wifi",
+    ...options,
     label: "How busy the channels were",
     empty: "Nothing is saved for this time yet.",
     specs: radios.map((r) => ({
@@ -117,5 +121,5 @@ function charts(radios) {
       const all = [...points.values()].sort((a, b) => a.ts - b.ts);
       return all.length ? { from, to, step, points: all } : null;
     },
-  }).element;
+  });
 }

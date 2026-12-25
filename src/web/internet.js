@@ -1,11 +1,13 @@
 // The internet: whether it answers, how fast, and whose fault it was if not.
-import { ask, chip, el, FAULTS, fmt, has, live, onState, put, whileOn } from "./core.js";
+import { ask, button, chip, el, FAULTS, fmt, has, live, onState, put, whileOn } from "./core.js";
 import { askRouter, historyPart, newStrip, stripLegend } from "./chart.js";
 
 const DAYS = 30;
 /** The strip of the day: this many cells of half an hour. */
 const CELLS = 48;
 const CELL_S = 1800;
+/** Lines of the outage log before "Show all". */
+const LISTED = 10;
 
 const ms = (v) => `${v < 10 ? v.toFixed(1) : Math.round(v)} ms`;
 const mbps = (v) => `${fmt.rate(v)} Mbps`;
@@ -49,8 +51,14 @@ export function mountInternet(now, time, speed, log) {
     },
   }).element);
 
-  speed.body.append(historyPart({
-    page: "internet",
+  speed.body.append(throughput({ page: "internet" }).element,
+    el("p", "soft hint", "This is what your network used, not what the line could carry."));
+}
+
+/** The chart of what went through the internet jack. `options` as in historyPart. */
+export function throughput(options) {
+  return historyPart({
+    ...options,
     label: "The internet speed in use",
     empty: "Nothing is saved for this time yet.",
     specs: [{
@@ -65,7 +73,7 @@ export function mountInternet(now, time, speed, log) {
       const { from, to, step_s: step, points } = await askRouter(hours);
       return points.some((p) => p.down || p.up) ? { from, to, step, points } : null;
     },
-  }).element, el("p", "soft hint", "This is what your network used, not what the line could carry."));
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -177,22 +185,43 @@ function mountNow({ body }) {
 function mountLog({ body }) {
   const total = el("p", "total", "Loading…");
   const list = el("ol", "log");
+  let known = null;
+  let showAll = false;
+  const more = button("", () => {
+    showAll = !showAll;
+    draw();
+  }, "quiet");
+  more.hidden = true;
   const why = el("dl", "facts", ...Object.values(FAULTS).flatMap(({ label, text }) => [el("dt", "", label), el("dd", "", text)]));
-  body.append(total, list, el("h3", "", "Whose fault"), why);
+  body.append(total, list, more, el("h3", "", "Whose fault"), why);
+
+  /** When it came back, and how fast it answered before and after. */
+  const around = ({ started_at: from, ended_at: to, ms_before: before, ms_after: after }) => {
+    const back = has(to) ? `Back at ${fmt.day(from) === fmt.day(to) ? fmt.time(to) : fmt.dateTime(to)}.` : "Not back yet.";
+    const times = [has(before) && `${ms(before)} before`, has(after) && `${ms(after)} after`].filter(Boolean);
+    return times.length ? `${back} It answered in ${times.join(" and ")}.` : back;
+  };
+
+  function draw() {
+    const newest = known.outages.slice().sort((a, b) => b.started_at - a.started_at);
+    const now = live.state ? live.state.freshness.now : Date.now() / 1000;
+    list.replaceChildren(...newest.slice(0, showAll ? undefined : LISTED).map((o) => el(
+      "li", "",
+      el("span", "when numbers", fmt.dateTime(o.started_at)),
+      el("span", "did", el("span", "name", "The internet"), ` was out: ${FAULTS[o.fault].label.toLowerCase()}`),
+      el("span", "end", has(o.ended_at) ? null : chip("Now", "critical"), el("span", "lasted numbers", fmt.duration(lasting(o, now)))),
+      el("span", "more", around(o)),
+    )));
+    more.hidden = newest.length <= LISTED;
+    put(more, showAll ? `Show the newest ${LISTED}` : `Show all ${newest.length}`);
+  }
   return {
     show({ outages, summary }) {
-      const now = live.state ? live.state.freshness.now : Date.now() / 1000;
-      const newest = outages.slice().sort((a, b) => b.started_at - a.started_at);
+      known = { outages };
+      draw();
       put(total, !summary.watched_s ? "There is no history yet."
-        : newest.length ? `${fmt.plural(newest.length, "outage")} in the last ${DAYS} days, ${fmt.duration(summary.out_s)} in all.`
+        : outages.length ? `${fmt.plural(outages.length, "outage")} in the last ${DAYS} days, ${fmt.duration(summary.out_s)} in all.`
           : `No outages in the last ${DAYS} days.`);
-      list.replaceChildren(...newest.slice(0, 20).map((o) => el(
-        "li", "",
-        el("span", "when numbers", fmt.dateTime(o.started_at)),
-        el("span", "did", FAULTS[o.fault].label),
-        el("span", "end", has(o.ended_at) ? null : chip("Now", "critical"), el("span", "lasted numbers", fmt.duration(lasting(o, now)))),
-      )));
-      if (newest.length > 20) list.append(el("li", "soft", `And ${newest.length - 20} older ones.`));
     },
   };
 }

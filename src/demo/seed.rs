@@ -20,6 +20,8 @@ const GAPS: [(i64, i64); 3] = [
     (-(13 * DAY + 8 * HOUR + 2515), 12 * MIN),
     (-(2 * DAY + 3 * HOUR + 333), 26 * MIN),
 ];
+/// Somebody put a blanket over the router: when, for how long, how hot.
+const HOT: (i64, i64, f64) = (-(4 * DAY + 5 * HOUR + 1204), 74 * MIN, 93.4);
 /// Seen once, then gone: when, for how long.
 const VISITORS: [(u8, u8, &str, i64, i64); 2] = [
     (0x00, 0x5e, "GUEST-LAPTOP", -(19 * DAY + 5 * HOUR + 1702), 4 * HOUR + 700),
@@ -119,7 +121,7 @@ fn minutes(history: &dyn History, now: Ts, from: i64, utc_offset: i64) -> anyhow
             let dead = internet_outages().map(|(from, len, _)| overlap(minute, (from, from + len))).sum::<i64>();
             history.record_internet_minute(&internet_minute(ts, dead, evening))?;
             if minute.0 >= -RECENT {
-                history.record_router_minute(&router_minute(ts, dead, evening))?;
+                history.record_router_minute(&router_minute(ts, minute.0, dead, evening))?;
             }
         }
         ts += MIN;
@@ -141,7 +143,15 @@ fn internet_minute(ts: Ts, dead: i64, evening: f64) -> InternetMinute {
     }
 }
 
-fn router_minute(ts: Ts, dead: i64, evening: f64) -> RouterMinute {
+/// It warms up slowly, and cools down slowly again.
+fn hotter(at: i64, usual: f64) -> f64 {
+    let (from, len, most) = HOT;
+    let away = (from + 15 * MIN - at).max(at - (from + len)).max(0) as f64 / HOUR as f64;
+    usual + (most - usual) * (-3.0 * away).exp()
+}
+
+/// `minute`: when it begins, relative to the start of the demo.
+fn router_minute(ts: Ts, minute: i64, dead: i64, evening: f64) -> RouterMinute {
     let span = |avg: f64, low: f64, high: f64| {
         let one = |v: f64| (v * 10.0).round() as f32 / 10.0;
         MinAvgMax { min: one(avg * low), avg: one(avg), max: one(avg * high) }
@@ -156,7 +166,7 @@ fn router_minute(ts: Ts, dead: i64, evening: f64) -> RouterMinute {
         ts,
         down: Some(span(down, 0.4, 1.9)),
         up: Some(span(up, 0.5, 1.7)),
-        temperature_c: Some(temperature(ts, evening) as f32),
+        temperature_c: Some(hotter(minute, temperature(ts, evening)) as f32),
         air: CHIPS
             .iter()
             .map(|c| {
@@ -318,6 +328,13 @@ fn events(now: Ts, utc_offset: i64) -> Vec<Event> {
         event(BOOT, RouterUnreachable, None, "The router did not answer".into()),
         event(BOOTED, RouterBack, None, "The router answers again".into()),
         event(BOOT, RouterRestarted, None, "The router restarted".into()),
+        event(HOT.0, RouterHot, None, "The router is hot: 90 °C".into()),
+        event(
+            HOT.0 + HOT.1 + 8 * MIN,
+            RouterCooled,
+            None,
+            "The router has cooled down to 84 °C. It was up to 93 °C".into(),
+        ),
     ];
     for (from, len, fault) in internet_outages() {
         let after = crate::poll::words::duration(len);

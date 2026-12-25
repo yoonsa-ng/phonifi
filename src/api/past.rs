@@ -44,7 +44,11 @@ async fn usage(State(s): State<AppState>, params: Params) -> Answer {
 
 /// Name, kind and owner of a device: as it is called now or, if it is away,
 /// as it was called last.
-fn called(mac: &Mac, live: &Snapshot, known: &mut HashMap<Mac, KnownDevice>) -> (String, Option<Kind>, Option<String>) {
+pub(super) fn called(
+    mac: &Mac,
+    live: &Snapshot,
+    known: &mut HashMap<Mac, KnownDevice>,
+) -> (String, Option<Kind>, Option<String>) {
     if let Some(c) = live.clients.iter().find(|c| c.mac == *mac) {
         return (c.name.clone(), c.kind, c.owner.clone());
     }

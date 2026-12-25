@@ -16,7 +16,8 @@ function toDevice(d) {
 // Who moves the most data
 // ---------------------------------------------------------------------------
 
-const RANGES = [{ hours: 24, label: "24 hours" }, { hours: 168, label: "7 days" }, { hours: 720, label: "30 days" }];
+/** 0 hours: at this moment. */
+const RANGES = [{ hours: 0, label: "Now" }, { hours: 24, label: "24 hours" }, { hours: 168, label: "7 days" }, { hours: 720, label: "30 days" }];
 const MOST = 6;
 
 export function mountActive({ tools, body }) {
@@ -34,12 +35,23 @@ export function mountActive({ tools, body }) {
     load();
   }));
 
+  /** What each device moves right now, in Mbps, the busiest first. */
+  const busiest = () => live.state.clients
+    .map((c) => ({ mac: c.mac, name: c.name, kind: c.kind, to: c.to_mbps ?? 0, from: c.from_mbps ?? 0 }))
+    .filter((d) => d.to + d.from >= 0.05)
+    .sort((a, b) => b.to + b.from - (a.to + a.from)).slice(0, MOST);
+
   async function load() {
     const mine = ++asked;
+    if (!range.hours) {
+      if (live.state) draw();
+      return;
+    }
     try {
       const { devices } = await ask(`/api/usage?hours=${range.hours}`);
       if (mine !== asked) return;
-      used = devices.filter((d) => d.tx_bytes + d.rx_bytes > 0).slice(0, MOST);
+      used = devices.filter((d) => d.tx_bytes + d.rx_bytes > 0).slice(0, MOST)
+        .map((d) => ({ ...d, to: d.tx_bytes, from: d.rx_bytes }));
       put(note, used.length ? "" : "No traffic of single devices is saved for this time yet.");
       draw();
     } catch (e) {
@@ -50,21 +62,30 @@ export function mountActive({ tools, body }) {
   }
 
   function draw() {
-    if (!used || !live.state) return;
+    const instant = !range.hours;
+    if (!live.state || (!instant && !used)) return;
+    const shown = instant ? busiest() : used;
+    if (instant) {
+      put(note, shown.length ? "" : "Nobody is moving much right now.");
+      note.hidden = shown.length > 0;
+      key.hidden = !shown.length;
+    }
     hint.hidden = !live.state.satellites.length;
-    const most = Math.max(...used.map((d) => d.tx_bytes + d.rx_bytes));
-    arrange(list, used.map((d) => {
+    const words = instant ? (n) => `${fmt.rate(n)} Mbps` : fmt.bytes;
+    const most = Math.max(...shown.map((d) => d.to + d.from));
+    arrange(list, shown.map((d) => {
       const [to, from] = [el("i", "to"), el("i", "from")];
-      to.style.width = `${(d.tx_bytes / most) * 100}%`;
-      from.style.width = `${(d.rx_bytes / most) * 100}%`;
+      to.style.width = `${(d.to / most) * 100}%`;
+      from.style.width = `${(d.from / most) * 100}%`;
       const c = live.state.clients.find((x) => x.mac === d.mac);
       const flows = c && !live.stale && has(c.to_mbps) && c.to_mbps + c.from_mbps >= 0.05;
-      const now = !c ? "not here now" : flows ? `now ↓ ${fmt.rate(c.to_mbps)}  ↑ ${fmt.rate(c.from_mbps)} Mbps` : "";
+      const flow = flows ? `↓ ${fmt.rate(c.to_mbps)}  ↑ ${fmt.rate(c.from_mbps)}` : "";
+      const now = instant ? flow : !c ? "not here now" : flows ? `now ${flow} Mbps` : "";
       const row = el("li", "", icon(d.kind),
         el("div", "active-top", toDevice(d), el("span", "soft numbers", now),
-          el("strong", "numbers", fmt.bytes(d.tx_bytes + d.rx_bytes))),
+          el("strong", "numbers", words(d.to + d.from))),
         el("div", "active-bar", to, from));
-      row.title = `${fmt.bytes(d.tx_bytes)} to it, ${fmt.bytes(d.rx_bytes)} from it`;
+      row.title = `${words(d.to)} to it, ${words(d.from)} from it`;
       return row;
     }));
   }

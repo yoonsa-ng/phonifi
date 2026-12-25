@@ -15,6 +15,8 @@ import { mountTimeline } from "./timeline.js";
 import { mountOutages } from "./outages.js";
 import { mountActions } from "./controls.js";
 import { mountExtras } from "./extras.js";
+import { mountStatistics } from "./stats.js";
+import { mountAlerts } from "./alerts.js";
 
 function mount(what, ...args) {
   try {
@@ -58,9 +60,15 @@ mount(mountRouter,
   panel("router-before", "What was on each port", { wide: true, page: "router" }),
   panel("router-now", "Router", { wide: true, page: "router" }),
   panel("router-heat", "Temperature", { wide: true, page: "router" }));
+mount(mountStatistics,
+  panel("stats-top", "Statistics", { wide: true, page: "statistics" }),
+  panel("stats-internet", "Internet", { wide: true, page: "statistics" }),
+  panel("stats-devices", "Devices", { wide: true, page: "statistics" }),
+  panel("stats-air", "Use of each radio", { wide: true, page: "statistics" }));
 mount(mountTimeline, panel("timeline", "Timeline", { wide: true, page: "timeline" }));
 mount(mountOutages, outages,
   { panel: events, page: "overview", lines: 15 },
   { panel: panel("timeline-events", "What happened", { wide: true, page: "timeline" }), page: "timeline", lines: 40 });
+mount(mountAlerts, panel("alerts", "Alerts", { wide: true, page: "alerts" }));
 startPages(document.getElementById("pages"));
 start();

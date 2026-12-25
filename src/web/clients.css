@@ -38,6 +38,9 @@
 #clients .chip.new { color: var(--text); border-color: var(--accent); }
 #clients .about { display: block; color: var(--soft); font-size: .8125rem; }
 #clients .unit { display: none; }
+#clients .flow { display: inline-flex; flex-wrap: wrap; gap: 0 .6rem; font-size: .9375rem; font-weight: 600; white-space: nowrap; }
+#clients .flow[hidden] { display: none; }
+#clients .flow.idle { color: var(--soft); font-weight: 400; }
 #clients .strength { display: inline-flex; align-items: center; gap: .4rem; }
 #clients .bars { flex: none; }
 #clients .bars rect { fill: var(--line-strong); }
@@ -70,8 +73,10 @@
   #clients .who { flex-wrap: nowrap; }
   #clients .who > button { min-height: 2.75rem; }
   #clients .unit { display: inline; }
-  #clients td.speed, #clients td.time { display: none; }
-  #clients [data-sort="speed"] td.speed, #clients [data-sort="time"] td.time { display: block; }
+  #clients td.time, #clients td.speed.unsaid, #clients td.link .rate { display: none; }
+  #clients [data-sort="time"] td.time { display: block; }
+  #clients [data-sort="link"] td.link .rate { display: inline; margin-left: .4rem; }
+  #clients .flow { color: var(--text); font-size: .875rem; }
 }
 
 .absent { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 18rem), 1fr)); gap: .6rem 1.5rem; margin: 0; padding: 0; list-style: none; }

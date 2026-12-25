@@ -448,6 +448,20 @@ async fn the_past_of_devices_and_the_router() {
     let others = json!({"min": 10.0, "avg": 20.0, "max": 30.0});
     assert_eq!(v["air"], json!([{"chip": "wifi1", "points": [{"ts": ts, "own": down, "others": others}]}]));
 
+    // The same step by step, and what went through the internet jack. The
+    // offset puts the devices' time into a step of its own.
+    let offset = 60 - (slot_at.div_euclid(60) % 60);
+    let v = n.get(&format!("/api/usage/history?hours=24&utc_offset_min={offset}")).await.json();
+    assert_eq!((&v["step_s"], &v["count"]), (&json!(3600), &json!(24)));
+    let i = ((slot_at - v["from"].as_i64().unwrap()) / 3600) as usize;
+    assert_eq!((slot_at - v["from"].as_i64().unwrap()) % 3600, 0);
+    let first = &v["devices"][0];
+    assert_eq!((&first["mac"], &first["tx_bytes"]), (&json!(phone), &json!(2000)));
+    assert_eq!(first["steps"].as_array().unwrap().len(), 24);
+    assert_eq!((&first["steps"][i][0], &first["steps"][0]), (&json!(2000), &Value::Null));
+    // 2 Mbit/s for a minute.
+    assert_eq!((&v["internet"]["down_bytes"], &v["internet"]["up_bytes"]), (&json!(15_000_000), &json!(0)));
+
     for (path, word) in [
         ("devices?days=0".to_string(), "days"),
         (format!("devices/{phone}/history?hours=721"), "hours"),
@@ -456,6 +470,9 @@ async fn the_past_of_devices_and_the_router() {
         (format!("timeline?to={}", now() + 900), "to"),
         ("internet?hours=0".into(), "hours"),
         ("events?mac=x".into(), "MAC"),
+        ("usage/history?hours=721".into(), "hours"),
+        ("usage/history?utc_offset_min=900".into(), "utc_offset_min"),
+        ("alerts?days=0".into(), "days"),
     ] {
         n.get(&format!("/api/{path}")).await.is_error(400, word);
     }
@@ -489,8 +506,17 @@ async fn whether_the_internet_answered() {
     assert_eq!((&v["enabled"], &v["checks"], &v["every_s"]), (&json!(true), &json!(["1.1.1.1", "8.8.8.8"]), &json!(5)));
     let ms = json!({"min": 9.0, "avg": 10.0, "max": 11.0});
     assert_eq!(v["points"], json!([{"ts": t, "tries": 12, "failed": 3, "ms": ms}]));
-    assert_eq!(v["outages"], json!([{"id": 1, "started_at": t + 10, "ended_at": t + 25, "fault": "provider"}]));
+    let outage = json!({"id": 1, "started_at": t + 10, "ended_at": t + 25, "fault": "provider",
+                        "ms_before": null, "ms_after": null});
+    assert_eq!(v["outages"], json!([outage]));
     assert_eq!(v["summary"], json!({"watched_s": 60, "out_s": 15, "ms": 10.0}));
+    // Only full minutes on either side count, not the one it began in.
+    for (at, ms) in [(-60, 20.0), (60, 30.0), (420, 90.0)] {
+        let ms = Some(MinAvgMax { min: ms, avg: ms, max: ms });
+        n.store.record_internet_minute(&InternetMinute { ts: t + at, tries: 12, failed: 0, ms }).unwrap();
+    }
+    let v = n.get("/api/internet?hours=1").await.json();
+    assert_eq!((&v["outages"][0]["ms_before"], &v["outages"][0]["ms_after"]), (&json!(20.0), &json!(30.0)));
     let v = n.get("/api/timeline?hours=1").await.json();
     assert_eq!(v["internet"], json!([{"from": t + 10, "to": t + 25, "fault": "provider"}]));
     assert_eq!(v["unwatched"]["internet"][0]["to"], json!(t.div_euclid(300) * 300));
@@ -513,6 +539,9 @@ async fn the_page_and_its_files() {
         ("/path.js".into(), JS),
         ("/people.js".into(), JS),
         ("/active.js".into(), JS),
+        ("/alerts.js".into(), JS),
+        ("/stats.js".into(), JS),
+        ("/stats.css".into(), CSS),
         ("/internet.js".into(), JS),
         ("/router.js".into(), JS),
         ("/timeline.js".into(), JS),
@@ -896,6 +925,97 @@ async fn a_watched_device_that_is_gone() {
     assert_eq!(missing().await[0]["name"], "NAS");
     n.store.note_devices(now() - 60, &[mac(0x44)]).unwrap();
     assert_eq!(missing().await, json!([]));
+}
+
+#[tokio::test]
+async fn what_the_owner_should_have_been_told() {
+    let n = net();
+    let alerts = || async { n.get("/api/alerts").await.json()["alerts"].as_array().unwrap().clone() };
+    assert!(alerts().await.is_empty());
+    let t = now() - 20_000;
+    let outage = |at: Ts, ended_at, kind, requested| Outage {
+        id: 0,
+        satellite: mac(0x10),
+        kind,
+        started_at: at,
+        ended_at,
+        aftershocks: 0,
+        dark_s: 60,
+        requested,
+    };
+    n.store.save_outage(&outage(t, Some(t + 600), SatState::Hung, false)).unwrap();
+    n.store.save_outage(&outage(t + 700, Some(t + 800), SatState::Down, true)).unwrap();
+    // The second one was too short to tell anybody about.
+    for (from, len, fault) in [(1000, 90, Fault::Cable), (1200, 30, Fault::Cable), (1995, 100, Fault::Router)] {
+        let (started_at, ended_at) = (t + from, Some(t + from + len));
+        n.store.save_internet_outage(&InternetOutage { id: 0, started_at, ended_at, fault }).unwrap();
+    }
+    n.store.note_devices(t, &[mac(0x44), mac(0x45)]).unwrap();
+    n.store.remember_names(&[(mac(0x44), "NAS".into(), None)]).unwrap();
+    n.store.set_label(&mac(0x44), LabelChange { watched: Some(true), ..Default::default() }, now()).unwrap();
+    use EventKind::*;
+    for (at, kind, who, text) in [
+        (2000, RouterUnreachable, None, "The router did not answer"),
+        (2010, RouterRestarted, None, "The router restarted"), // that is why
+        (2100, RouterBack, None, "The router answers again"),
+        (2900, RouterRestarted, None, "The router restarted"),
+        // Phoniquiti restarted, so nobody saw the end of this one.
+        (2200, RouterUnreachable, None, "The router did not answer"),
+        (3000, RouterHot, None, "The router is hot: 91 °C"),
+        (4000, NewDevice, Some(0x46), "New device: Tablet"),
+        (5000, Left, Some(0x44), "NAS left"),
+        (5030, Joined, Some(0x44), "NAS joined"), // only a blink
+        (6000, Left, Some(0x44), "NAS left"),
+        (6300, Joined, Some(0x44), "NAS joined"),
+        (7000, Left, Some(0x44), "NAS left"),
+        (7000, Left, Some(0x45), "nobody watches this one"),
+    ] {
+        n.store.record_event(&Event { at: t + at, kind, mac: who.map(mac), text: text.into() }).unwrap();
+    }
+
+    let list = alerts().await;
+    let seen: Vec<_> = list
+        .iter()
+        .map(|a| {
+            let end = a["ended_at"].as_i64().map(|e| e - t);
+            (
+                a["at"].as_i64().unwrap() - t,
+                a["kind"].as_str().unwrap(),
+                a["level"].as_str().unwrap(),
+                end,
+                a["ongoing"] == true,
+            )
+        })
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (7000, "watched_gone", "warning", None, true),
+            (6000, "watched_gone", "warning", Some(6300), false),
+            (4000, "new_device", "info", None, false),
+            // The router is not hot now, and nobody saw it cool down.
+            (3000, "router_hot", "warning", None, false),
+            (2900, "router_restarted", "warning", None, false),
+            (2200, "router_unreachable", "critical", None, false),
+            (2000, "router_unreachable", "critical", Some(2100), false),
+            (1000, "internet_out", "critical", Some(1090), false),
+            (700, "satellite_out", "info", Some(800), false),
+            (0, "satellite_out", "critical", Some(600), false),
+        ]
+    );
+    assert_eq!((&list[0]["text"], &list[0]["mac"]), (&json!("NAS was not connected"), &json!(mac(0x44))));
+    assert_eq!((&list[5]["more"], &list[6]["more"]), (&Value::Null, &json!("It restarted.")));
+    assert_eq!((&list[9]["text"], &list[9]["mac"]), (&json!("Upstairs stopped answering"), &json!(SATELLITE)));
+
+    n.live.send_modify(|s| Arc::make_mut(s).router.hot = true);
+    assert_eq!(alerts().await[3]["ongoing"], json!(true));
+    // While the router is silent, nobody knows about the rest.
+    n.live.send_modify(|s| Arc::make_mut(s).freshness.last_good_poll = Some(now() - 100));
+    let list = alerts().await;
+    assert_eq!((&list[0]["ongoing"], &list[3]["ongoing"]), (&json!(false), &json!(false)));
+    // The restart is now part of the silence that goes on.
+    assert_eq!((&list[4]["kind"], &list[4]["ongoing"]), (&json!("router_unreachable"), &json!(true)));
+    assert_eq!((&list[4]["more"], list.len()), (&json!("It restarted."), 9));
 }
 
 /// The page has a word and a drawing for everything a device can be.
