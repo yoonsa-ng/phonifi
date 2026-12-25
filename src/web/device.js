@@ -1,11 +1,11 @@
 // One device: everything known about it now, and what it did before. The page
 // also works for a device that is not connected.
 import {
-  arrange, ask, button, el, facts, FAULTS, fmt, has, live, name, onPage, onState, placeOf, post, put, refresh, signal,
+  arrange, ask, button, chip, el, facts, FAULTS, fmt, has, live, name, onPage, onState, placeOf, post, put, refresh, signal,
   STATES, toast, toggle, whileOn,
 } from "./core.js";
 import { historyPart, lanes, minus, single } from "./chart.js";
-import { controlButton } from "./controls.js";
+import { controlButton, switchedOff } from "./controls.js";
 import { allKinds, kindLabel } from "./kinds.js";
 import { eventParts } from "./outages.js";
 import { newPath } from "./path.js";
@@ -250,7 +250,8 @@ export function mountDevice(about, past, events) {
 function mountAbout({ heading, tools, body }) {
   const all = el("a", "", "All devices");
   all.href = "#/devices";
-  tools.append(all);
+  const blocked = chip("", "critical");
+  tools.append(blocked, all);
 
   const note = el("p", "note");
   note.setAttribute("role", "status");
@@ -297,15 +298,21 @@ function mountAbout({ heading, tools, body }) {
 
   let control = null;
   let controlFor = null;
+  let block = null;
+  let blockFor = null;
   update = () => {
     if (!live.state || !shown.mac) return;
     const present = live.state.clients.find((x) => x.mac === shown.mac);
     if (present) shown.c = present;
     const c = shown.c;
     view.hidden = !c;
+    const { off, wanted } = switchedOff("block", shown);
+    put(blocked, off || !wanted ? "Blocked" : "Should be blocked");
+    blocked.hidden = !off && !wanted;
     put(heading, c ? c.name || c.mac : shown.trouble || shown.mac);
     if (!c) return;
-    path.show(present && !live.stale ? present : null);
+    // Who is blocked has no way to the internet.
+    path.show(present && !live.stale && !off ? present : null);
     watch.setAttribute("aria-pressed", Boolean(c.watched));
     put(note, outdated(c, present));
     note.hidden = !note.textContent;
@@ -324,8 +331,15 @@ function mountAbout({ heading, tools, body }) {
     if (place !== controlFor) {
       const next = present ? controlButton("disconnect", c) : null;
       if (control) control.remove();
-      if (next) buttons.append(next);
+      if (next) know.after(next);
       [control, controlFor] = [next, place];
+    }
+    // This one also works for a device that is away.
+    if (blockFor !== c.mac) {
+      const next = controlButton("block", { mac: c.mac, name: c.name || c.mac });
+      if (block) block.remove();
+      buttons.append(next);
+      [block, blockFor] = [next, c.mac];
     }
   };
   onPage(({ page, arg }) => {

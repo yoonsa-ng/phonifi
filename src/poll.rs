@@ -286,6 +286,9 @@ impl Engine {
         self.uptime_s = s.uptime_s.or(self.uptime_s);
         let ports = self.ports(poll);
         let internet = ports.iter().find(|p| p.internet);
+        // Cut off before this came: then as it was.
+        let old = self.shown.as_ref().map(|s| &s.router).filter(|_| poll.switches.is_none() && !poll.complete);
+        let switches = poll.switches.as_ref();
         RouterView {
             reachable: true,
             internet: poll.internet,
@@ -299,8 +302,12 @@ impl Engine {
             temperature_c: s.temperature_c,
             down_mbps: internet.and_then(|p| p.from_mbps),
             up_mbps: internet.and_then(|p| p.to_mbps),
+            lights: old.map_or(switches.and_then(|s| s.lights), |r| r.lights),
+            ports_off: old.map_or(switches.map(|s| s.ports_off.clone()), |r| r.ports_off.clone()),
+            kept_out: old.map_or(switches.and_then(|s| s.blocked.clone()), |r| r.kept_out.clone()),
             ports,
             radios: vec![],
+            ..RouterView::default()
         }
     }
 

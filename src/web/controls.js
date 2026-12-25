@@ -1,12 +1,30 @@
 // The buttons that act on the network, and the list of what they did.
-import { ask, button, chip, el, every, fmt, has, live, name, onState, openDialog, post, toast } from "./core.js";
+import { ask, button, chip, el, every, fmt, has, live, name, onState, openDialog, post, refresh, toast } from "./core.js";
 
-/** Each kind of button: its label, and where it is sent. */
+/**
+ * Each kind of action: the label of its button, where it is sent and what
+ * with. `setting` is its name under [controls], if that is not the same.
+ */
 const KINDS = {
-  disconnect: { label: "Disconnect", path: "/api/actions/disconnect" },
-  reboot_satellite: { label: "Reboot satellite", path: "/api/actions/reboot-satellite" },
-  reboot_router: { label: "Reboot router", path: "/api/actions/reboot-router" },
+  disconnect: { label: "Disconnect", path: "/api/actions/disconnect", says: (t) => ({ mac: t.mac }) },
+  reboot_satellite: { label: "Reboot satellite", path: "/api/actions/reboot-satellite", says: (t) => ({ mac: t.mac }) },
+  reboot_router: { label: "Reboot router", path: "/api/actions/reboot-router", says: () => ({}) },
+  lights_off: { label: "Switch lights off", path: "/api/actions/lights", setting: "lights", says: () => ({ on: false }) },
+  lights_on: { label: "Switch lights on", path: "/api/actions/lights", setting: "lights", says: () => ({ on: true }) },
+  port_off: { label: "Switch off", path: "/api/actions/port", setting: "ports", says: (t) => ({ port: t.port, on: false }) },
+  port_on: { label: "Switch on", path: "/api/actions/port", setting: "ports", says: (t) => ({ port: t.port, on: true }) },
+  block: { label: "Block", path: "/api/actions/block", setting: "block", says: (t) => ({ mac: t.mac, blocked: true }) },
+  unblock: { label: "Allow again", path: "/api/actions/block", setting: "block", says: (t) => ({ mac: t.mac, blocked: false }) },
 };
+/** Buttons that turn into their opposite: what each does, and how to undo it. */
+const SWITCHES = {
+  lights: ["lights_off", "lights_on"],
+  ports: ["port_off", "port_on"],
+  block: ["block", "unblock"],
+};
+const OFF = ["lights_off", "port_off", "block"];
+const ON = ["lights_on", "port_on", "unblock"];
+const REBOOTS = ["reboot_satellite", "reboot_router"];
 const OUTCOMES = {
   sent: ["Under way", ""],
   done: ["Done", "good"],
@@ -42,20 +60,59 @@ async function load() {
     trouble = null;
     for (const a of known.actions) {
       if (a.outcome === "sent") pending.add(a.id);
-      else if (pending.delete(a.id)) announce(a);
+      else if (pending.delete(a.id)) {
+        announce(a);
+        // The page shows what the router took, without waiting for its turn.
+        if (a.kind in AFTER) refresh();
+      }
     }
   } catch (e) {
     trouble = e.message;
   }
   update();
+  for (const fn of waiting) fn();
 }
 
-const newest = (kind, mac) => known && known.actions.find((a) => a.kind === kind && a.mac === mac);
+/** The last action of one of these kinds on this target. A port has only its name. */
+function newest(kinds, target) {
+  const mac = target && target.mac ? target.mac : null;
+  const port = target && !mac ? `Port ${target.port}` : null;
+  return known && known.actions.find((a) => kinds.includes(a.kind) && a.mac === mac && (!port || a.name === port));
+}
 
 /** The router's reboot that is under way, if there is one. */
 function routerReboot() {
-  const a = newest("reboot_router", null);
+  const a = newest(["reboot_router"], null);
   return a && a.outcome === "sent" && now() - a.at < REBOOT_S ? a : null;
+}
+
+const LOADING = "Loading.";
+const waiting = new Set();
+/** Calls `fn` whenever there is news about the buttons, not only about the network. */
+export const onButtons = (fn) => waiting.add(fn);
+/** False until the first answer, so that a reason does not flash up. */
+export const buttonsKnown = () => Boolean(known || trouble);
+
+/** Why lights, ports or blocking do not work here, or "" if they do. */
+export function whyNoSwitch(setting) {
+  if (!known) return trouble || LOADING;
+  if (known.needs_script) return "The router needs the newer script that came with this version of Phoniquiti.";
+  return known.enabled[setting] ? "" : `Turned off in Phoniquiti's settings: ${setting} under [controls].`;
+}
+
+/**
+ * What the router and the owner say about something that can be switched off:
+ * { off, wanted }. `off` is null if the router cannot say.
+ */
+export function switchedOff(what, target) {
+  const r = live.state && live.state.router;
+  if (!r) return { off: null, wanted: false };
+  if (what === "block") {
+    const b = r.blocked.find((x) => x.mac === target.mac);
+    return b ? { off: b.in_place, wanted: b.wanted } : { off: r.ports_off ? false : null, wanted: false };
+  }
+  if (what === "lights") return { off: r.ports_off ? r.lights === false : null, wanted: r.wanted_off.lights };
+  return { off: r.ports_off ? r.ports_off.includes(target.port) : null, wanted: r.wanted_off.ports.includes(target.port) };
 }
 
 /**
@@ -90,19 +147,32 @@ function update() {
 
 /** "Reboot Upstairs", for a title, a button and the list. */
 function act(kind, target) {
-  if (kind === "reboot_router") return el("span", "", "Reboot the router");
-  return el("span", "", kind === "disconnect" ? "Disconnect " : "Reboot ", name(target));
+  switch (kind) {
+    case "reboot_router": return el("span", "", "Reboot the router");
+    case "lights_off": return el("span", "", "Switch the router’s lights off");
+    case "lights_on": return el("span", "", "Switch the router’s lights on");
+    case "port_off": return el("span", "", `Switch ${target.toLowerCase()} off`);
+    case "port_on": return el("span", "", `Switch ${target.toLowerCase()} on`);
+    case "block": return el("span", "", "Block ", name(target));
+    case "unblock": return el("span", "", "Allow ", name(target), " again");
+    default: return el("span", "", kind === "disconnect" ? "Disconnect " : "Reboot ", name(target));
+  }
 }
+
+/** How it is after that, as the end of a sentence about it. */
+const AFTER = {
+  lights_off: "off", lights_on: "on again", port_off: "off", port_on: "on again", block: "blocked", unblock: "allowed again",
+};
 
 /** The detail as a sentence. The router's own words have no full stop. */
 const detail = (a) => (a.detail && !/[.!?]$/.test(a.detail) ? `${a.detail}.` : a.detail || "");
 
 /** What became of it. */
 function result(a) {
-  const reboot = a.kind !== "disconnect";
+  const reboot = REBOOTS.includes(a.kind);
   if (a.outcome === "sent") return detail(a) || (reboot ? "Waiting for it to come back." : "");
   if (a.outcome !== "done") return detail(a);
-  return reboot ? `Back after ${fmt.duration(a.finished_at - a.at)}. ${detail(a)}`.trim() : "";
+  return reboot ? `Back after ${fmt.duration(a.finished_at - a.at)}. ${detail(a)}`.trim() : detail(a);
 }
 
 function announce(a) {
@@ -113,6 +183,9 @@ function announce(a) {
     toast(el("span", "", act(a.kind, a.name), `: ${detail(a)}`), "critical");
   } else if (a.kind === "disconnect") {
     toast(el("span", "", who, " was disconnected. It may come back by itself."), "good");
+  } else if (a.kind in AFTER) {
+    const lights = a.kind === "lights_off" || a.kind === "lights_on";
+    toast(el("span", "", lights ? "The router’s lights are " : el("span", "", who, " is "), `${AFTER[a.kind]}.`), "good");
   } else {
     toast(el("span", "", who, ` has rebooted. ${result(a)}`), "good");
   }
@@ -126,28 +199,38 @@ let notes = 0;
 
 /**
  * A button for one action, or null if it makes no sense for this target.
- * `kind`: "disconnect" with a client, "reboot_satellite" with a satellite,
- * "reboot_router" with null. It asks before it does anything. While it cannot
- * be used, the reason stands next to it. It keeps itself up to date for as
- * long as it is on the page: `target` only says which one is meant.
+ * `what`: "disconnect" with a client, "reboot_satellite" with a satellite,
+ * "reboot_router" with null. "lights" with null, "ports" with { port } and
+ * "block" with a device are switches: once it is off, the same button undoes
+ * it. It asks before it does anything. While it cannot be used, the reason
+ * stands next to it. It keeps itself up to date for as long as it is on the
+ * page: `target` only says which one is meant.
  */
-export function controlButton(kind, target) {
-  if (!KINDS[kind] || (kind !== "reboot_router" && !target)) return null;
-  if (kind === "disconnect" && (target.link !== "wifi" || target.satellite)) return null;
+export function controlButton(what, target) {
+  const alone = what === "reboot_router" || what === "lights";
+  if (!(KINDS[what] || SWITCHES[what]) || (!alone && !target)) return null;
+  if (what === "disconnect" && (target.link !== "wifi" || target.satellite)) return null;
 
-  const mac = target ? target.mac : null;
   const note = el("p", "soft");
   note.id = `control-note-${++notes}`;
-  const press = button(KINDS[kind].label, () => {
+  let kind = null;
+  const press = button("", () => {
     judge();
     if (press.getAttribute("aria-disabled") === "true") return;
-    askFirst(kind, current(kind, mac), () => note.setAttribute("aria-live", "polite"));
+    askFirst(kind, current(kind, target), () => note.setAttribute("aria-live", "polite"));
   }, "quiet");
   press.setAttribute("aria-describedby", note.id);
   const box = el("div", "control", press, note);
 
   const judge = () => {
-    const { off, text } = condition(kind, mac);
+    const now = kindNow(what, target);
+    if (now !== kind) {
+      kind = now;
+      press.textContent = KINDS[kind].label;
+      // Several ports stand side by side.
+      if (what === "ports") press.setAttribute("aria-label", act(kind, `Port ${target.port}`).textContent);
+    }
+    const { off, text } = condition(kind, target);
     // Not `disabled`: that would take the focus away while it waits, and
     // nobody could reach the reason by keyboard.
     press.setAttribute("aria-disabled", String(off));
@@ -158,32 +241,68 @@ export function controlButton(kind, target) {
   return box;
 }
 
+/** What the button would do now. */
+function kindNow(what, target) {
+  if (!SWITCHES[what]) return what;
+  const { off, wanted } = switchedOff(what, target);
+  return SWITCHES[what][off || wanted ? 1 : 0];
+}
+
 /** The target as it is now. */
-function current(kind, mac) {
-  if (!live.state || kind === "reboot_router") return null;
-  return live.state[kind === "disconnect" ? "clients" : "satellites"].find((x) => x.mac === mac);
+function current(kind, target) {
+  if (!live.state || !target) return null;
+  if (kind === "port_off" || kind === "port_on") return { port: target.port, name: `Port ${target.port}` };
+  if (kind === "block" || kind === "unblock") {
+    const all = [...live.state.clients, ...live.state.router.blocked];
+    return all.find((x) => x.mac === target.mac) || { mac: target.mac, name: target.name || target.mac };
+  }
+  return live.state[kind === "disconnect" ? "clients" : "satellites"].find((x) => x.mac === target.mac);
 }
 
 /** Whether a button is off, and what stands next to it. */
-function condition(kind, mac) {
+function condition(kind, target) {
   const off = (...text) => ({ off: true, text: text.filter(Boolean).join(" ") });
-  if (!known) return off(trouble || "Loading.");
+  if (!known) return off(trouble || LOADING);
+  if (KINDS[kind].setting) return switchCondition(kind, target, off);
   if (!known.enabled[kind]) return off(`Turned off in Phoniquiti's settings: ${kind} under [controls].`);
 
-  const last = lately(newest(kind, mac));
+  const last = lately(newest([kind], target));
   const reboot = routerReboot();
   if (reboot) return off(kind === "reboot_router" ? last : "The router is rebooting.");
-  const until = kind === "reboot_router" ? known.wait_until.router : known.wait_until.satellites[mac];
+  const until = kind === "reboot_router" ? known.wait_until.router : known.wait_until.satellites[target.mac];
   if (has(until) && now() < until) return off(last, `It can be rebooted again at ${fmt.time(until)}.`);
   if (live.stale) return off(last, "The router cannot be reached, so nothing can be sent.");
   if (kind !== "reboot_router") {
-    const target = current(kind, mac);
-    if (!target) return off(last, "It is not connected right now.");
-    if (kind === "disconnect" && (target.satellite || target.link !== "wifi")) {
+    const there = current(kind, target);
+    if (!there) return off(last, "It is not connected right now.");
+    if (kind === "disconnect" && (there.satellite || there.link !== "wifi")) {
       return off(last, "It is not on the router's own Wi-Fi any more.");
     }
   }
   return { off: false, text: last };
+}
+
+function switchCondition(kind, target, off) {
+  const { setting } = KINDS[kind];
+  const undo = ON.includes(kind);
+  const why = whyNoSwitch(setting);
+  // An undo works whatever the settings say.
+  if (why && !undo) return off(why);
+  const a = newest(SWITCHES[setting], target);
+  const last = lately(a);
+  if (a && a.outcome === "sent") return off(last);
+  if (routerReboot()) return off("The router is rebooting.");
+  if (live.stale) return off(last, "The router cannot be reached, so nothing can be sent.");
+
+  const is = switchedOff(setting, target);
+  let text = last;
+  if (is.wanted && !is.off) {
+    const should = `${setting === "lights" ? "They" : "This"} should be ${kind === "unblock" ? "blocked" : "off"}`;
+    text = why
+      ? `${should}, but the router has forgotten it. ${why}`
+      : `${should}, but the router has forgotten it. Phoniquiti does it again by itself.`;
+  }
+  return { off: false, text };
 }
 
 /** How the last press ended, while that is news. */
@@ -192,7 +311,12 @@ function lately(a) {
   const time = fmt.time(a.at);
   if (a.outcome === "failed") return `Failed at ${time}: ${detail(a)}`;
   if (a.outcome === "no_response") return `Tried at ${time}. ${detail(a)}`;
-  if (a.kind === "disconnect") return a.outcome === "sent" ? "Asking the router." : `Disconnected at ${time}.`;
+  if (a.outcome === "sent" && !REBOOTS.includes(a.kind)) return "Asking the router.";
+  if (a.kind === "disconnect") return `Disconnected at ${time}.`;
+  if (a.kind in AFTER) {
+    if (a.kind === "block" || a.kind === "unblock") return `${a.kind === "block" ? "Blocked" : "Allowed again"} at ${time}.`;
+    return `Switched ${OFF.includes(a.kind) ? "off" : "on"} at ${time}.`;
+  }
   return a.outcome === "sent" ? `Asked to reboot at ${time}. ${result(a)}` : `Rebooted at ${time}.`;
 }
 
@@ -200,8 +324,59 @@ function lately(a) {
 // Asking first
 // ---------------------------------------------------------------------------
 
+const LOSE_THIS = "If you are using this page through that cable, you lose it too.";
+const AFTER_RESTART = "A restart of the router ends this. Phoniquiti then does it again by itself, a few minutes later.";
+
+/** A private address: its owner can change it at any time. */
+const isPrivate = (mac) => (parseInt(mac.slice(0, 2), 16) & 2) !== 0;
+
+/** Names in a sentence: "A, B and C". */
+function listed(names) {
+  return names.flatMap((n, i) => [i === 0 ? "" : i === names.length - 1 ? " and " : ", ", name(n)]);
+}
+
+function switchConsequences(kind, target) {
+  const s = live.state;
+  if (kind === "lights_off") {
+    return [
+      el("p", "", "The router goes dark, and works as before. The satellites keep their lights."),
+      el("p", "", "One of the lights can come back by itself, for example when the internet drops out. Then switch them on and off again."),
+      el("p", "", AFTER_RESTART),
+    ];
+  }
+  if (kind === "lights_on") return [el("p", "", "The router shows its lights again.")];
+  if (kind === "port_on") return [el("p", "", "What is plugged in there is back on the network within a few seconds.")];
+  if (kind === "port_off") {
+    const there = (s ? s.clients : []).filter((c) => c.link === "wired" && !c.satellite && c.port === target.port);
+    const [is, go] = there.length === 1 ? ["is", "goes"] : ["are", "go"];
+    return [
+      there.length
+        ? el("p", "", ...listed(there.map((c) => c.name)), ` ${is} plugged in there, and ${go} offline until the port is switched on again.`)
+        : el("p", "", "Phoniquiti sees nothing plugged in there right now. What you plug in later stays offline."),
+      there.length > 0 && el("p", "", LOSE_THIS),
+      el("p", "", AFTER_RESTART),
+    ];
+  }
+  if (kind === "unblock") {
+    return [el("p", "", name(target.name), " may use the network again. It can take a minute until it is back.")];
+  }
+  const satellite = s && s.satellites.find((x) => x.mac === target.satellite);
+  return [
+    el("p", "", "The router lets nothing through for ", name(target.name), " any more: no internet, and nothing that is connected to the router. ",
+      "That stays so until you allow it again."),
+    satellite
+      ? el("p", "", "It is on ", name(satellite.name), " now. It can stay on that Wi-Fi, and still reach other devices there.")
+      : s && s.satellites.length > 0 && el("p", "", "It can still join the Wi-Fi of a satellite, and reach other devices there."),
+    isPrivate(target.mac)
+      && el("p", "", "It uses a private address, which phones change on purpose. With another one it comes back as a new device."),
+    el("p", "", "If it is the device you are using right now, you lose this page too."),
+    el("p", "", AFTER_RESTART),
+  ];
+}
+
 /** What will happen, to whom, and for how long. */
 function consequences(kind, target) {
+  if (KINDS[kind].setting) return switchConsequences(kind, target);
   if (kind === "disconnect") {
     return [
       el("p", "", "The router drops ", name(target.name), " from its Wi-Fi."),
@@ -255,13 +430,13 @@ function askFirst(kind, target, onSent) {
     go.setAttribute("aria-disabled", "true");
     go.textContent = "Sending";
     try {
-      const { id } = await post(KINDS[kind].path, { ...(target && { mac: target.mac }), confirm: true });
+      const { id } = await post(KINDS[kind].path, { ...KINDS[kind].says(target), confirm: true });
       pending.add(id);
       onSent();
       const who = kind === "reboot_router" ? "The router" : name(targetName);
-      toast(kind === "disconnect"
-        ? el("span", "", "Disconnecting ", who, ".")
-        : el("span", "", who, " was asked to reboot."));
+      // The others are done within a second or two, and say so then.
+      if (kind === "disconnect") toast(el("span", "", "Disconnecting ", who, "."));
+      else if (REBOOTS.includes(kind)) toast(el("span", "", who, " was asked to reboot."));
       dialog.close();
     } catch (e) {
       // Without an answer nobody knows whether it was sent.
@@ -275,8 +450,9 @@ function askFirst(kind, target, onSent) {
     }
     // The router usually answers within a second or two.
     load();
+    setTimeout(load, 700);
     setTimeout(load, 2000);
-  }, kind === "disconnect" ? "" : "danger");
+  }, REBOOTS.includes(kind) || kind === "port_off" || kind === "block" ? "danger" : "");
 
   const title = act(kind, targetName);
   title.append("?");
@@ -289,7 +465,7 @@ function askFirst(kind, target, onSent) {
   cancel.focus();
   // A window can be open for long, and the number of devices changes.
   follow(warning, () => {
-    const news = el("div", "", ...consequences(kind, current(kind, target && target.mac) || target));
+    const news = el("div", "", ...consequences(kind, current(kind, target) || target));
     if (!pressed && news.textContent !== warning.textContent) warning.replaceChildren(...news.childNodes);
   });
 }

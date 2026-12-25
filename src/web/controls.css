@@ -28,3 +28,18 @@
   #actions li { grid-template-columns: minmax(0, 1fr); gap: .15rem; }
   #rebooting { padding-inline: .6rem; }
 }
+
+/* Under a jack there is little room. */
+.jack .control { margin-top: .5rem; }
+.jack .control button { min-height: 1.9rem; padding: .1rem .65rem; font-size: .8125rem; }
+.jack .control p { flex-basis: 100%; font-size: .8125rem; }
+
+.blocked { display: grid; margin: .75rem 0 0; padding: 0; list-style: none; }
+.blocked li {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .35rem 1rem; align-items: center;
+  padding: .6rem 0; border-top: 1px solid var(--line);
+}
+.blocked a { color: var(--text); font-weight: 600; text-decoration: none; overflow-wrap: anywhere; }
+.blocked a:hover { text-decoration: underline; }
+.blocked .soft { font-size: .8125rem; overflow-wrap: anywhere; }
+@media (max-width: 40rem) { .blocked li { grid-template-columns: minmax(0, 1fr); } }

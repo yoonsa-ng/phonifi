@@ -71,6 +71,18 @@ fn ports_and_who_is_behind_them() {
 }
 
 #[test]
+fn what_is_switched_off() {
+    let expected = Switches { lights: Some(false), ports_off: vec![5], blocked: Some(vec![mac("02:00:5e:00:53:81")]) };
+    assert_eq!(normal().switches, Some(expected));
+
+    let read = |lines: &str| parse_poll(format!("@@switches\n{lines}@@end\n").as_bytes()).switches;
+    // Usually nothing is.
+    assert_eq!(read(""), Some(Switches { lights: None, ports_off: vec![], blocked: Some(vec![]) }));
+    // The router's filter gave no answer, which is not the same as nobody.
+    assert_eq!(read("lights on\nblocked ?\n"), Some(Switches { lights: Some(true), ports_off: vec![], blocked: None }));
+}
+
+#[test]
 fn how_busy_the_air_is() {
     let air = |chip: &str, own, others, networks| AirReport {
         chip: chip.into(),

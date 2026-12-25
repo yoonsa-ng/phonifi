@@ -118,6 +118,8 @@ pub struct RouterPoll {
     pub jacks: Vec<(Mac, u8)>,
     /// How busy the air is, for each of the router's Wi-Fi chips.
     pub air: Vec<AirReport>,
+    /// `None`: its script is too old to switch anything.
+    pub switches: Option<Switches>,
     /// The poll reached its end marker. A cut-off poll is still used, but a
     /// device missing from it has not necessarily left.
     pub complete: bool,
@@ -169,6 +171,16 @@ pub struct PortReport {
     /// Into the router, and out of it, since it started.
     pub rx_bytes: u64,
     pub tx_bytes: u64,
+}
+
+/// What is switched off, as the router has it. A restart ends all of it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Switches {
+    /// `None`: nobody has used them since the router started, so they are on.
+    pub lights: Option<bool>,
+    pub ports_off: Vec<u8>,
+    /// Devices that are kept out. `None`: the router could not say.
+    pub blocked: Option<Vec<Mac>>,
 }
 
 /// Percent of the time that a chip's channel is in use.
@@ -376,6 +388,39 @@ pub struct RouterView {
     /// Empty if the router's script is too old to report them.
     pub ports: Vec<PortView>,
     pub radios: Vec<RadioView>,
+    /// `None`: nobody has switched them since the router started.
+    pub lights: Option<bool>,
+    /// Jacks that are switched off. `None`: there was no poll yet, or the
+    /// router's script is too old to switch anything.
+    pub ports_off: Option<Vec<u8>>,
+    /// As the router said. The page gets `blocked`.
+    #[serde(skip)]
+    pub kept_out: Option<Vec<Mac>>,
+    /// The owner's wishes. Filled in again on every request, like `blocked`.
+    pub wanted_off: WantedOff,
+    pub blocked: Vec<Blocked>,
+}
+
+/// What the owner wants switched off, whether or not it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct WantedOff {
+    pub lights: bool,
+    pub ports: Vec<u8>,
+}
+
+/// A device that is kept out, or should be.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Blocked {
+    pub mac: Mac,
+    pub name: String,
+    /// `None`: Phoniquiti does not know who blocked it, or when.
+    pub since: Option<Ts>,
+    /// The owner wants it, so it is done again after a restart of the router.
+    pub wanted: bool,
+    /// Whether the router keeps it out now. `None`: it cannot say.
+    pub in_place: Option<bool>,
+    /// Some satellite or radio still lists it.
+    pub connected: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -621,6 +666,8 @@ pub struct ClientView {
     pub from_mbps: Option<f32>,
     /// Not seen before and not acknowledged yet.
     pub is_new: bool,
+    /// The router lets nothing through for it. A satellite can still list it.
+    pub blocked: bool,
     /// Uses a made-up address, so "new" may just be an old phone.
     pub private_mac: bool,
     pub first_seen: Option<Ts>,
@@ -658,6 +705,7 @@ impl ClientView {
             to_mbps: None,
             from_mbps: None,
             is_new: false,
+            blocked: false,
             private_mac: mac.is_private(),
             first_seen: None,
         }
@@ -860,6 +908,62 @@ pub enum ActionKind {
     Disconnect,
     RebootSatellite,
     RebootRouter,
+    LightsOff,
+    LightsOn,
+    PortOff,
+    PortOn,
+    /// Keeps a device out until `Unblock`.
+    Block,
+    Unblock,
+}
+
+impl ActionKind {
+    /// Takes minutes, and shows only in what comes after it.
+    pub fn is_reboot(self) -> bool {
+        matches!(self, ActionKind::RebootSatellite | ActionKind::RebootRouter)
+    }
+}
+
+/// Something that can be switched off. A device that is off is blocked.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Switch {
+    /// The router's own.
+    Lights,
+    /// As printed on the case.
+    Port(u8),
+    Device(Mac),
+}
+
+/// As the store writes it.
+impl fmt::Display for Switch {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Switch::Lights => f.write_str("lights"),
+            Switch::Port(n) => write!(f, "port {n}"),
+            Switch::Device(mac) => write!(f, "{mac}"),
+        }
+    }
+}
+
+impl FromStr for Switch {
+    type Err = BadMac;
+    fn from_str(s: &str) -> Result<Self, BadMac> {
+        match s.strip_prefix("port ") {
+            Some(n) => n.parse().map(Switch::Port).map_err(|_| BadMac),
+            None if s == "lights" => Ok(Switch::Lights),
+            None => s.parse().map(Switch::Device),
+        }
+    }
+}
+
+/// What the owner switched off. The router forgets it when it restarts, so
+/// this is where it is remembered.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwitchedOff {
+    pub what: Switch,
+    /// The device's name at that time.
+    pub name: Option<String>,
+    pub since: Ts,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -867,9 +971,10 @@ pub enum ActionKind {
 pub enum ActionOutcome {
     /// The router took the request; a reboot is still being waited for.
     Sent,
-    /// The device was dropped, or the unit went away and came back.
+    /// It was done, or the unit went away and came back.
     Done,
-    /// A reboot was sent, but the unit never went away, or never came back.
+    /// A reboot was sent, but the unit never went away, or never came back. Of
+    /// everything else: no answer came.
     NoResponse,
     /// The router did not take the request.
     Failed,
@@ -882,7 +987,7 @@ pub struct Action {
     pub id: i64,
     pub at: Ts,
     pub kind: ActionKind,
-    /// `None` for the router.
+    /// `None` for the router, its lights and its ports.
     pub mac: Option<Mac>,
     /// Its name at the time.
     pub name: String,
@@ -932,5 +1037,16 @@ mod tests {
         let other: Mac = "06:00:5e:00:53:43".parse().unwrap();
         assert!(unit.same_unit(&radio) && !unit.same_unit(&other));
         assert!(radio.is_private() && !unit.is_private());
+    }
+
+    #[test]
+    fn switches_are_written_and_read() {
+        let device = Switch::Device("02:00:5e:00:53:31".parse().unwrap());
+        for (switch, text) in [(Switch::Lights, "lights"), (Switch::Port(3), "port 3"), (device, "02:00:5e:00:53:31")] {
+            assert_eq!((switch.to_string().as_str(), text.parse()), (text, Ok(switch)));
+        }
+        for bad in ["", "light", "port", "port ", "port x", "port 300", "02:00"] {
+            assert!(bad.parse::<Switch>().is_err(), "{bad}");
+        }
     }
 }

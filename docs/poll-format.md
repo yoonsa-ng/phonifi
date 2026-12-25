@@ -9,6 +9,22 @@ It accepts exactly these commands and refuses everything else:
 | `reboot-satellite <mac>` | Asks one satellite, which the router must already list, to restart |
 | `reboot-router` | Restarts the router |
 | `kick <mac>` | Disconnects a Wi-Fi device that is on the router's own radios |
+| `lights off`, `lights on` | Switches the router's own lights |
+| `port-off <1-9>`, `port-on <1-9>` | Switches one jack, by its number on the case. Never the one to the internet |
+| `block <mac>`, `unblock <mac>` | Lets nothing through for one device any more, or again |
+
+A restart of the router ends whatever was switched off or blocked. `port-off`
+also refuses a jack that a satellite or Phoniquiti itself is behind, and
+`block` refuses the router, a satellite and Phoniquiti's own computer. If the
+router cannot tell where the caller is connected, it refuses both.
+
+`block` puts two rules for the device into a chain of its own, `PHONIQUITI`,
+which `ebtables` asks first for everything that enters, crosses or leaves the
+router's bridge. The router's own radios for devices turn it away as well, but
+only if their list already says whom to keep out. NETGEAR's access control
+stays as it is.
+
+All but `poll` answer `ok`, or `error: ` and the reason.
 
 The key's line in `authorized_keys`:
 
@@ -38,6 +54,7 @@ not UTF-8 can appear.
 | `@@sys` | four lines: `/proc/uptime`, `/proc/loadavg`, the `cpu` line of `/proc/stat`, the `Mem:` line of `free` | |
 | `@@ports` | per jack: number, `wan` or `lan`, Mbit/s (`0`: nothing plugged in), bytes received, bytes sent | `/sys/class/net/eth*` |
 | `@@jacks` | `MAC number`: which wired device is behind which jack | `brctl showmacs br-lan` |
+| `@@switches` | what is switched off: `lights on` or `lights off`, `port N off`, `blocked <mac>`; `blocked ?` if the filter does not answer. Without a line for the lights nobody has used them since the router started, and they are on | `/tmp/led_state`, the flags in `/sys/class/net`, `ebtables -L` |
 | `@@heat` | the hottest place on the chip, in °C | `/sys/class/thermal` |
 | `@@air wifiN` | how busy the channel is, in % of the time: with the router's own traffic, with everybody else's; then the number of other networks heard | `apstats -r`, `wlanconfig athN list ap` |
 | `@@internet` | `1` or `0`: is there a default route | `ip route` |

@@ -98,6 +98,10 @@ chainmask (NSS)                 tx(4) rx(4)
 12 5 0
 @@jacks
 00:00:5e:00:53:42 3
+@@switches
+lights off
+port 5 off
+blocked 02:00:5e:00:53:81
 @@satdevices 1768439990
 [
   {

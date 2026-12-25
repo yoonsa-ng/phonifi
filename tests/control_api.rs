@@ -32,7 +32,23 @@ const GARAGE: &str = "00:00:5e:00:53:90";
 const TV: &str = "00:00:5e:00:53:21";
 const NAS: &str = "00:00:5e:00:53:22";
 const PHONE_UPSTAIRS: &str = "02:00:5e:00:53:23";
-const ALL_ON: ControlsConfig = ControlsConfig { disconnect: true, reboot_satellite: true, reboot_router: true };
+const NEVER_SEEN: &str = "00:00:5e:00:53:99";
+const ALL_ON: ControlsConfig = ControlsConfig {
+    disconnect: true,
+    reboot_satellite: true,
+    reboot_router: true,
+    lights: true,
+    ports: true,
+    block: true,
+};
+const ALL_OFF: ControlsConfig = ControlsConfig {
+    disconnect: false,
+    reboot_satellite: false,
+    reboot_router: false,
+    lights: false,
+    ports: false,
+    block: false,
+};
 
 fn mac(s: &str) -> Mac {
     s.parse().unwrap()
@@ -66,6 +82,10 @@ fn client(address: &str, name: &str, link: Link, satellite: Option<&str>) -> Cli
     ClientView { satellite: satellite.map(mac), ..c }
 }
 
+fn port(port: u8) -> PortView {
+    PortView { port, internet: port == 1, link_mbps: Some(1000), from_mbps: None, to_mbps: None }
+}
+
 /// The last poll is always newer than any button.
 fn snapshot(upstairs: SatState) -> Snapshot {
     Snapshot {
@@ -80,7 +100,14 @@ fn snapshot(upstairs: SatState) -> Snapshot {
             error: None,
             problems: vec![],
         },
-        router: RouterView { reachable: true, uptime_s: Some(400_000), ..Default::default() },
+        router: RouterView {
+            reachable: true,
+            uptime_s: Some(400_000),
+            ports: (1..=5).map(port).collect(),
+            ports_off: Some(vec![]),
+            kept_out: Some(vec![]),
+            ..Default::default()
+        },
         internet: None,
         satellites: vec![satellite(UPSTAIRS, "Upstairs", upstairs), satellite(GARAGE, "Garage", SatState::Up)],
         clients: vec![
@@ -226,8 +253,20 @@ impl Net {
     }
     /// Phoniquiti starts again with the same history.
     fn restart(&mut self) {
-        let store = &self.store;
-        self.app = app(ALL_ON, store, &self.fake, self.live.subscribe());
+        self.restart_with(ALL_ON);
+    }
+    fn restart_with(&mut self, config: ControlsConfig) {
+        self.app = app(config, &self.store, &self.fake, self.live.subscribe());
+    }
+    /// The router as the page sees it.
+    async fn router(&self) -> Value {
+        self.send_from("192.168.50.77", "GET /api/state", &[], "").await.1["router"].clone()
+    }
+    fn events(&self) -> Vec<String> {
+        self.store.events(0, i64::MAX, None, 99).unwrap().into_iter().map(|e| e.text).collect()
+    }
+    fn wanted(&self) -> Vec<Switch> {
+        self.store.switched_off().iter().map(|o| o.what).collect()
     }
 }
 
@@ -260,12 +299,10 @@ const ROUTER: &str = "reboot-router";
 
 #[tokio::test]
 async fn a_button_that_is_off_does_nothing() {
-    let only =
-        |disconnect, reboot_satellite, reboot_router| ControlsConfig { disconnect, reboot_satellite, reboot_router };
     for (config, what, target) in [
-        (only(false, true, true), "disconnect", Some(TV)),
-        (only(true, false, true), REBOOT, Some(UPSTAIRS)),
-        (only(true, true, false), ROUTER, None),
+        (ControlsConfig { disconnect: false, ..ALL_ON }, "disconnect", Some(TV)),
+        (ControlsConfig { reboot_satellite: false, ..ALL_ON }, REBOOT, Some(UPSTAIRS)),
+        (ControlsConfig { reboot_router: false, ..ALL_ON }, ROUTER, None),
     ] {
         let n = net_with(config, memory(), snapshot(SatState::Up));
         is_error(n.press(what, target).await, 403, "turned off");
@@ -276,7 +313,7 @@ async fn a_button_that_is_off_does_nothing() {
         assert_eq!(
             enabled,
             json!({"disconnect": config.disconnect, "reboot_satellite": config.reboot_satellite,
-                   "reboot_router": config.reboot_router})
+                   "reboot_router": config.reboot_router, "lights": true, "ports": true, "block": true})
         );
     }
 }
@@ -337,13 +374,17 @@ async fn nothing_is_known_before_the_first_poll() {
 /// What protects every write, proved for these.
 #[tokio::test]
 async fn other_pages_and_strangers_cannot_press() {
-    for (what, target) in [("disconnect", Some(TV)), (REBOOT, Some(UPSTAIRS)), (ROUTER, None)] {
+    for (what, body) in [
+        ("disconnect", json!({"mac": TV, "confirm": true})),
+        (REBOOT, json!({"mac": UPSTAIRS, "confirm": true})),
+        (ROUTER, json!({"confirm": true})),
+        ("lights", json!({"on": false, "confirm": true})),
+        ("port", json!({"port": 3, "on": false, "confirm": true})),
+        ("block", json!({"mac": TV, "blocked": true, "confirm": true})),
+    ] {
         let n = net();
         let line = format!("POST /api/actions/{what}");
-        let body = match target {
-            Some(mac) => json!({"mac": mac, "confirm": true}).to_string(),
-            None => json!({"confirm": true}).to_string(),
-        };
+        let body = body.to_string();
         let home = "192.168.50.77";
         is_error(n.send_from("203.0.113.9", &line, &[JSON], &body).await, 403, "home network");
         is_error(n.send_from(home, &line, &[], &body).await, 415, "JSON");
@@ -629,10 +670,13 @@ async fn what_a_restart_cut_short() {
     let deaf = add(old(ActionKind::RebootSatellite, Some(GARAGE), 5000, ActionOutcome::Sent));
     // Hung when it was asked, but nobody knows whether the router was told.
     let unsure = add(old(ActionKind::RebootSatellite, Some(UPSTAIRS), 30, ActionOutcome::Sent));
+    let block = add(old(ActionKind::Block, Some(TV), 20, ActionOutcome::Sent));
     let n = net_with(ALL_ON, store, snapshot(SatState::Hung));
-    let a = n.ended(kick).await;
-    assert_eq!(a.outcome, ActionOutcome::NoResponse);
-    assert!(a.detail.unwrap().contains("nobody knows"));
+    for id in [kick, block] {
+        let a = n.ended(id).await;
+        assert_eq!(a.outcome, ActionOutcome::NoResponse);
+        assert!(a.detail.unwrap().contains("nobody knows"));
+    }
     // The first look has a minute, so this one is still open.
     assert_eq!(n.action(deaf).outcome, ActionOutcome::Sent);
     // Once the others have looked.
@@ -641,6 +685,390 @@ async fn what_a_restart_cut_short() {
     let a = n.ended(unsure).await;
     assert_eq!((a.outcome, a.walk_saved), (ActionOutcome::Done, false));
     assert!(n.orders().is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// Lights, ports, and devices that are blocked
+// ---------------------------------------------------------------------------
+
+/// The request that switches something, or lets a device back in.
+fn switch(what: Switch, on: bool) -> (&'static str, Value) {
+    match what {
+        Switch::Lights => ("lights", json!({"on": on, "confirm": true})),
+        Switch::Port(n) => ("port", json!({"port": n, "on": on, "confirm": true})),
+        Switch::Device(mac) => ("block", json!({"mac": mac, "blocked": !on, "confirm": true})),
+    }
+}
+
+impl Net {
+    async fn switch(&self, what: Switch, on: bool) -> (u16, Value) {
+        let (path, body) = switch(what, on);
+        self.post(path, body).await
+    }
+    /// Switches, and waits for the end of it.
+    async fn switched(&self, what: Switch, on: bool) -> Action {
+        let (status, v) = self.switch(what, on).await;
+        assert_eq!((status, &v["ok"]), (202, &json!(true)), "{v}");
+        self.ended(v["id"].as_i64().unwrap()).await
+    }
+}
+
+fn all_three() -> [Switch; 3] {
+    [Switch::Lights, Switch::Port(3), Switch::Device(mac(TV))]
+}
+
+/// This poll came so long ago and shows nothing switched off.
+fn forgotten(ago: i64) -> Snapshot {
+    let mut s = snapshot(SatState::Up);
+    s.freshness.last_good_poll = Some(now() - ago);
+    s
+}
+
+#[tokio::test]
+async fn switching_off_and_on_again() {
+    let texts = [
+        [
+            "Somebody switched the router's lights off on this page",
+            "Somebody switched the router's lights on again on this page",
+        ],
+        ["Somebody switched port 3 off on this page", "Somebody switched port 3 on again on this page"],
+        ["Somebody blocked Living room TV on this page", "Somebody let Living room TV back in on this page"],
+    ];
+    let kinds = [
+        (ActionKind::LightsOff, ActionKind::LightsOn, "Lights"),
+        (ActionKind::PortOff, ActionKind::PortOn, "Port 3"),
+        (ActionKind::Block, ActionKind::Unblock, "Living room TV"),
+    ];
+    for ((what, (off, on, name)), texts) in all_three().into_iter().zip(kinds).zip(texts) {
+        let n = net();
+        // The answer does not wait for the router. By the time it is asked,
+        // everything is written down.
+        n.fake.permits.forget_permits(1000);
+        let (status, v) = n.switch(what, false).await;
+        assert_eq!(status, 202, "{v}");
+        let a = n.action(v["id"].as_i64().unwrap());
+        assert_eq!((a.kind, a.name.as_str(), a.outcome), (off, name, ActionOutcome::Sent));
+        assert_eq!(a.mac, if let Switch::Device(mac) = what { Some(mac) } else { None });
+        assert_eq!(n.wanted(), [what]);
+        n.fake.permits.add_permits(1000);
+        let a = n.ended(a.id).await;
+        assert_eq!((a.outcome, a.detail), (ActionOutcome::Done, None));
+        assert_eq!(n.fake.sent.lock().unwrap()[0].1.iter().map(|a| a.id).collect::<Vec<_>>(), [a.id]);
+
+        let a = n.switched(what, true).await;
+        assert_eq!((a.kind, a.name.as_str(), a.outcome, a.detail), (on, name, ActionOutcome::Done, None));
+        assert_eq!((n.wanted(), n.orders()), (vec![], vec![Order::Off(what), Order::On(what)]));
+        let mut events = n.events();
+        events.reverse();
+        assert_eq!(events, texts);
+    }
+}
+
+/// The page need not wait for the next poll.
+#[tokio::test]
+async fn what_the_router_took_shows_at_once() {
+    let n = net();
+    let seen = |r: &Value| json!([r["lights"], r["ports_off"], r["wanted_off"], r["blocked"]]);
+    let nothing = json!([null, [], {"lights": false, "ports": []}, []]);
+    assert_eq!(seen(&n.router().await), nothing);
+    for what in all_three() {
+        n.switched(what, false).await;
+    }
+    let v = n.router().await;
+    let since = v["blocked"][0]["since"].as_i64().unwrap();
+    assert!((now() - since).abs() < 5);
+    let blocked = json!([{"mac": TV, "name": "Living room TV", "since": since, "wanted": true, "in_place": true,
+                          "connected": true}]);
+    assert_eq!(seen(&v), json!([false, [3], {"lights": true, "ports": [3]}, blocked]));
+    let clients = n.send_from("192.168.50.77", "GET /api/state", &[], "").await.1["clients"].clone();
+    let is_blocked: Vec<bool> = clients.as_array().unwrap().iter().map(|c| c["blocked"] == true).collect();
+    assert_eq!(is_blocked.iter().filter(|b| **b).count(), 1);
+    for what in all_three() {
+        n.switched(what, true).await;
+    }
+    assert_eq!(seen(&n.router().await), json!([true, [], {"lights": false, "ports": []}, []]));
+
+    // What a later poll says is the truth.
+    n.switched(Switch::Port(3), false).await;
+    let mut later = snapshot(SatState::Up);
+    later.freshness.last_good_poll = Some(now() + 10);
+    n.shows(later);
+    let v = n.router().await;
+    assert_eq!((&v["ports_off"], &v["wanted_off"]["ports"]), (&json!([]), &json!([3])));
+}
+
+#[tokio::test]
+async fn what_can_be_switched() {
+    let n = net();
+    for what in ["lights", "port", "block"] {
+        let full = json!({"on": false, "port": 3, "mac": TV, "blocked": true});
+        is_error(n.post(what, full).await, 400, "confirm");
+        is_error(n.post(what, json!([])).await, 400, "JSON object");
+    }
+    for bad in [Value::Null, json!("off"), json!(0)] {
+        is_error(n.post("lights", json!({"on": bad, "confirm": true})).await, 400, "\"on\"");
+        is_error(n.post("port", json!({"port": 3, "on": bad, "confirm": true})).await, 400, "\"on\"");
+        is_error(n.post("block", json!({"mac": TV, "blocked": bad, "confirm": true})).await, 400, "\"blocked\"");
+    }
+    for bad in [Value::Null, json!("3"), json!(0), json!(10), json!(-3), json!(2.5), json!(259), json!([3])] {
+        is_error(n.post("port", json!({"port": bad, "on": false, "confirm": true})).await, 400, "\"port\"");
+    }
+    for bad in [Value::Null, json!("x"), json!("00:00:5e:00:53:21; reboot"), json!(7)] {
+        is_error(n.post("block", json!({"mac": bad, "blocked": true, "confirm": true})).await, 400, "MAC");
+    }
+
+    is_error(n.switch(Switch::Port(6), false).await, 404, "no port 6");
+    is_error(n.switch(Switch::Port(1), false).await, 409, "the one to the internet");
+    is_error(n.switch(Switch::Device(mac(NEVER_SEEN)), false).await, 404, "never seen");
+    // A satellite, by its own address and by that of its radio.
+    for own in [UPSTAIRS, "06:00:5e:00:53:13"] {
+        is_error(n.switch(Switch::Device(mac(own)), false).await, 409, "Upstairs is a satellite");
+    }
+    // Nothing is off yet.
+    is_error(n.switch(Switch::Lights, true).await, 409, "The router's lights are on already");
+    is_error(n.switch(Switch::Port(3), true).await, 409, "Port 3 is on already");
+    is_error(n.switch(Switch::Device(mac(TV)), true).await, 409, "Living room TV is not blocked");
+    assert!(n.orders().is_empty() && n.store.actions(9).unwrap().is_empty() && n.wanted().is_empty());
+
+    let mut off = snapshot(SatState::Up);
+    (off.router.ports_off, off.router.kept_out) = (Some(vec![3]), Some(vec![mac(TV)]));
+    n.shows(off.clone());
+    // Somebody else did that. The owner can want it too, so that it stays.
+    for what in [Switch::Port(3), Switch::Device(mac(TV))] {
+        n.switched(what, false).await;
+        is_error(n.switch(what, false).await, 409, "already");
+    }
+    // The lights can come back by themselves, so again is fine, but not twice
+    // in a row.
+    n.switched(Switch::Lights, false).await;
+    is_error(n.switch(Switch::Lights, false).await, 409, "a moment ago");
+    n.switched(Switch::Lights, true).await;
+}
+
+#[tokio::test]
+async fn nothing_is_switched_in_the_dark() {
+    let mut blank = snapshot(SatState::Up);
+    blank.freshness.last_good_poll = None;
+    let n = net_with(ALL_ON, memory(), blank);
+    for what in all_three() {
+        is_error(n.switch(what, false).await, 409, "no data");
+    }
+    assert_eq!(n.list().await["needs_script"], false, "nobody knows yet");
+    n.shows(forgotten(100));
+    for what in all_three() {
+        is_error(n.switch(what, false).await, 409, "cannot be reached");
+    }
+    n.shows(snapshot(SatState::Up));
+    n.pressed(ROUTER, None).await;
+    for what in all_three() {
+        is_error(n.switch(what, false).await, 409, "The router is rebooting");
+    }
+    assert!(n.wanted().is_empty());
+}
+
+#[tokio::test]
+async fn an_undo_works_even_when_the_button_is_off() {
+    let mut n = net();
+    for what in all_three() {
+        n.switched(what, false).await;
+    }
+    n.restart_with(ALL_OFF);
+    for what in [Switch::Lights, Switch::Port(4), Switch::Device(mac(NAS))] {
+        is_error(n.switch(what, false).await, 403, "turned off");
+    }
+    // Neither of these is off, so there is nothing to undo.
+    is_error(n.switch(Switch::Port(4), true).await, 403, "turned off");
+    is_error(n.switch(Switch::Device(mac(NAS)), true).await, 403, "turned off");
+    for what in all_three() {
+        assert_eq!(n.switched(what, true).await.outcome, ActionOutcome::Done);
+    }
+    assert!(n.wanted().is_empty());
+    is_error(n.switch(Switch::Port(3), true).await, 403, "turned off");
+}
+
+#[tokio::test]
+async fn an_old_script_on_the_router_cannot_switch() {
+    let mut old = snapshot(SatState::Up);
+    (old.router.ports_off, old.router.kept_out) = (None, None);
+    let mut n = net_with(ALL_ON, memory(), old.clone());
+    for what in all_three() {
+        is_error(n.switch(what, false).await, 409, "script");
+    }
+    assert_eq!(n.list().await["needs_script"], true);
+    assert_eq!(n.router().await["ports_off"], Value::Null);
+    // The others work as before.
+    n.pressed("disconnect", Some(TV)).await;
+
+    // It was replaced after something was blocked: nothing is off any more,
+    // so only the wish has to go.
+    n.shows(snapshot(SatState::Up));
+    n.switched(Switch::Device(mac(TV)), false).await;
+    n.shows(old);
+    n.restart();
+    let v = n.router().await;
+    assert_eq!((&v["blocked"][0]["name"], &v["blocked"][0]["in_place"]), (&json!("Living room TV"), &Value::Null));
+    let a = n.switched(Switch::Device(mac(TV)), true).await;
+    assert_eq!((a.outcome, a.detail.as_deref()), (ActionOutcome::Done, Some("The router had forgotten it already.")));
+    assert!(n.wanted().is_empty() && !n.orders().contains(&Order::On(Switch::Device(mac(TV)))));
+}
+
+#[tokio::test]
+async fn what_the_router_refuses_to_switch() {
+    let n = net();
+    let why = "Phoniquiti itself is connected through this port";
+    let port = Switch::Port(3);
+    n.answers(Err(NotDone::Refused(why.into())));
+    for _ in 0..2 {
+        let a = n.switched(port, false).await;
+        assert_eq!((a.outcome, a.detail.as_deref()), (ActionOutcome::Failed, Some(why)));
+        // It would be refused again and again.
+        assert!(n.wanted().is_empty() && n.events().is_empty());
+    }
+    // Without an answer it may have worked, and the owner still wants it.
+    n.answers(Err(NotDone::Unclear("No answer.".into())));
+    let a = n.switched(port, false).await;
+    assert_eq!((a.outcome, a.detail.as_deref()), (ActionOutcome::NoResponse, Some("No answer.")));
+    assert_eq!((n.wanted(), n.events().len()), (vec![port], 1));
+    // Letting it be on again needs no answer to be meant.
+    n.answers(Err(NotDone::Refused("the router did not switch this port".into())));
+    let a = n.switched(port, true).await;
+    assert_eq!(a.outcome, ActionOutcome::Failed);
+    assert!(n.wanted().is_empty());
+}
+
+#[tokio::test]
+async fn a_device_that_is_not_here_can_be_blocked_and_let_back_in() {
+    let mut n = net();
+    let (laptop, away) = (mac("02:00:5e:00:53:44"), mac("02:00:5e:00:53:45"));
+    let label = LabelChange { name: Some(Some("Old laptop".into())), ..Default::default() };
+    n.store.note_devices(now() - 9000, &[laptop, away]).unwrap();
+    n.store.set_label(&laptop, label, now()).unwrap();
+    assert_eq!(n.switched(Switch::Device(laptop), false).await.name, "Old laptop");
+    assert_eq!(n.switched(Switch::Device(away), false).await.name, away.to_string());
+    n.restart();
+    let v = n.router().await["blocked"].clone();
+    assert_eq!(v.as_array().unwrap().len(), 2);
+    let of = |mac: Mac| v.as_array().unwrap().iter().find(|b| b["mac"] == json!(mac)).unwrap().clone();
+    assert_eq!((&of(laptop)["name"], &of(laptop)["connected"]), (&json!("Old laptop"), &json!(false)));
+    n.switched(Switch::Device(laptop), true).await;
+    assert_eq!(n.wanted(), [Switch::Device(away)]);
+}
+
+/// The owner wants to know when it is gone, but not when that was on purpose.
+#[tokio::test]
+async fn a_blocked_device_is_not_missing() {
+    let n = net();
+    let phone = mac("02:00:5e:00:53:44");
+    n.store.note_devices(now() - 9000, &[phone]).unwrap();
+    n.store.set_label(&phone, LabelChange { watched: Some(true), ..Default::default() }, now()).unwrap();
+    let missing = || async {
+        n.send_from("192.168.50.77", "GET /api/state", &[], "").await.1["missing"].as_array().unwrap().len()
+    };
+    assert_eq!(missing().await, 1);
+    n.switched(Switch::Device(phone), false).await;
+    assert_eq!(missing().await, 0);
+    n.switched(Switch::Device(phone), true).await;
+    assert_eq!(missing().await, 1);
+}
+
+#[tokio::test]
+async fn what_cannot_be_remembered_is_not_switched() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("h.db");
+    let n = net_with(ALL_ON, Store::open(&path).unwrap(), snapshot(SatState::Up));
+    let other = rusqlite::Connection::open(&path).unwrap();
+    for table in ["actions", "switched_off"] {
+        other.execute_batch(&format!("ALTER TABLE {table} RENAME TO away")).unwrap();
+        for what in all_three() {
+            is_error(n.switch(what, false).await, 500, "nothing was sent");
+        }
+        other.execute_batch(&format!("ALTER TABLE away RENAME TO {table}")).unwrap();
+    }
+    assert!(n.orders().is_empty() && n.wanted().is_empty());
+    n.switched(Switch::Lights, false).await;
+}
+
+#[tokio::test]
+async fn two_presses_of_a_switch_send_one_request() {
+    for what in all_three() {
+        let n = net();
+        let (a, b) = tokio::join!(n.switch(what, false), n.switch(what, false));
+        let mut answers = [a.0, b.0];
+        answers.sort();
+        assert_eq!(answers, [202, 409], "{what}");
+        n.ended(1).await;
+        assert_eq!(n.orders(), [Order::Off(what)]);
+    }
+}
+
+/// The router restarted, and everything is on again.
+#[tokio::test]
+async fn what_the_router_forgot_is_switched_off_again() {
+    for what in all_three() {
+        let mut n = net();
+        n.switched(what, false).await;
+        n.restart();
+        // One poll is not enough: an order may be on its way.
+        n.shows(forgotten(20));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(n.orders().len(), 1);
+        n.shows(forgotten(-11));
+        let a = n.wait_for(2, |a| a.finished_at.is_some());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let a = a.await;
+        assert_eq!(a.outcome, ActionOutcome::Done);
+        assert!(a.detail.unwrap().ends_with("Phoniquiti did it again by itself."));
+        assert_eq!(n.orders(), [Order::Off(what), Order::Off(what)]);
+        let events = n.events();
+        assert!(
+            events[0].starts_with("Phoniquiti ") && events[0].ends_with(" again, because the router had forgotten it")
+        );
+        assert_eq!((events.len(), n.wanted()), (2, vec![what]));
+        // The next poll is as bad, and still nothing is sent for a while.
+        n.shows(forgotten(20));
+        n.shows(forgotten(-12));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(n.orders().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn nothing_is_switched_off_again_without_a_reason() {
+    let with = |change: fn(&mut Snapshot)| {
+        [20, -11].map(|ago| {
+            let mut s = forgotten(ago);
+            change(&mut s);
+            s
+        })
+    };
+    let still_off = with(|s| {
+        (s.router.lights, s.router.ports_off, s.router.kept_out) = (Some(false), Some(vec![3]), Some(vec![mac(TV)]))
+    });
+    let just_started = with(|s| s.router.uptime_s = Some(60));
+    let old_script = with(|s| (s.router.ports_off, s.router.kept_out) = (None, None));
+    let stale = [200, 100].map(forgotten);
+    let gone = with(|s| s.router.reachable = false);
+    let normal = with(|_| {});
+    for (config, polls) in [
+        (ALL_ON, still_off),
+        (ALL_ON, just_started),
+        (ALL_ON, old_script),
+        (ALL_ON, stale),
+        (ALL_ON, gone),
+        // The owner turned the buttons off.
+        (ALL_OFF, normal),
+    ] {
+        let mut n = net();
+        for what in all_three() {
+            n.switched(what, false).await;
+        }
+        n.restart_with(config);
+        for s in polls {
+            n.shows(s);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!((n.orders().len(), n.wanted().len()), (3, 3));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -654,7 +1082,9 @@ async fn the_list_is_as_documented() {
     assert_eq!(
         v,
         json!({
-            "enabled": {"disconnect": true, "reboot_satellite": true, "reboot_router": true},
+            "enabled": {"disconnect": true, "reboot_satellite": true, "reboot_router": true,
+                        "lights": true, "ports": true, "block": true},
+            "needs_script": false,
             "tested": false,
             "wait_until": {"router": null, "satellites": {}},
             "counts": {"satellite_reboots": 0, "router_reboots": 0, "disconnects": 0, "walks_saved": 0},
@@ -707,7 +1137,8 @@ impl Demo {
     fn press(&self, t: i64, kind: ActionKind, order: Order) -> Result<(), NotDone> {
         let target = match order {
             Order::Disconnect(mac) | Order::RebootSatellite(mac) => Some(mac),
-            Order::RebootRouter => None,
+            Order::Off(Switch::Device(mac)) | Order::On(Switch::Device(mac)) => Some(mac),
+            _ => None,
         };
         let action = Action { at: START + t, mac: target, ..old(kind, None, 0, ActionOutcome::Sent) };
         self.store.save_action(&action).unwrap();
@@ -801,6 +1232,56 @@ fn the_router_of_the_demo_reboots() {
 }
 
 #[test]
+fn a_port_of_the_demo_is_switched_off() {
+    let mut d = Demo::new(Scene::Calm);
+    d.during(0, 100);
+    let on = |s: &Snapshot| s.clients.iter().filter(|c| c.satellite.is_none() && c.port == Some(3)).count();
+    assert_eq!(on(&d.at(100)), 1);
+    d.press(101, ActionKind::PortOff, Order::Off(Switch::Port(3))).unwrap();
+    let s = d.at(105);
+    assert_eq!((on(&s), s.router.ports_off.as_deref()), (0, Some(&[3][..])));
+    assert_eq!(s.router.ports.iter().find(|p| p.port == 3).unwrap().link_mbps, None);
+    d.press(150, ActionKind::PortOn, Order::On(Switch::Port(3))).unwrap();
+    let s = d.at(160);
+    assert_eq!((on(&s), s.router.ports_off.as_deref()), (1, Some(&[][..])));
+}
+
+#[test]
+fn a_device_of_the_demo_is_blocked() {
+    // One on the router's Wi-Fi, one on a satellite.
+    let (tv, upstairs) = (mac("00:00:5e:00:53:42"), Demo::new(Scene::Calm).at(100));
+    let far = upstairs.clients.iter().find(|c| c.satellite == Some(mac(DEMO_UPSTAIRS))).unwrap().mac;
+    let mut d = Demo::new(Scene::Calm);
+    d.during(0, 100);
+    for device in [tv, far] {
+        d.press(101, ActionKind::Block, Order::Off(Switch::Device(device))).unwrap();
+    }
+    let s = d.at(110);
+    assert_eq!(s.router.kept_out, Some(vec![tv, far]));
+    let here = |s: &Snapshot, mac| s.clients.iter().any(|c| c.mac == mac);
+    assert_eq!((here(&s, tv), here(&s, far)), (false, true), "the satellite keeps it on its Wi-Fi");
+    d.press(150, ActionKind::Unblock, Order::On(Switch::Device(tv))).unwrap();
+    assert!(!here(&d.at(155), tv) && here(&d.at(175), tv));
+    assert_eq!(d.at(180).router.kept_out, Some(vec![far]));
+}
+
+#[test]
+fn the_router_of_the_demo_forgets_when_it_restarts() {
+    let mut d = Demo::new(Scene::Calm);
+    d.during(0, 100);
+    assert_eq!(d.at(100).router.lights, None);
+    d.press(101, ActionKind::LightsOff, Order::Off(Switch::Lights)).unwrap();
+    d.press(101, ActionKind::PortOff, Order::Off(Switch::Port(2))).unwrap();
+    assert_eq!(d.at(105).router.lights, Some(false));
+    d.press(110, ActionKind::RebootRouter, Order::RebootRouter).unwrap();
+    let s = d.during(110, 400).pop().unwrap().1;
+    assert_eq!((s.router.lights, s.router.ports_off), (None, Some(vec![])));
+    d.press(401, ActionKind::LightsOff, Order::Off(Switch::Lights)).unwrap();
+    d.press(405, ActionKind::LightsOn, Order::On(Switch::Lights)).unwrap();
+    assert_eq!(d.at(410).router.lights, Some(true));
+}
+
+#[test]
 fn the_demos_router_refuses_like_the_real_one() {
     let d = Demo::new(Scene::Down);
     let commander = d.source.commander();
@@ -814,6 +1295,11 @@ fn the_demos_router_refuses_like_the_real_one() {
         (Order::RebootSatellite(mac(TV)), "the router has no such satellite"),
         (Order::Disconnect(mac("00:00:5e:00:53:4c")), "this device is not on the router's own Wi-Fi"),
         (Order::Disconnect(mac("00:00:5e:00:53:43")), "this device is not on the router's own Wi-Fi"),
+        (Order::Off(Switch::Port(1)), "this port is the one to the internet"),
+        (Order::On(Switch::Port(1)), "this port is the one to the internet"),
+        (Order::Off(Switch::Port(6)), "the router has no such port"),
+        (Order::Off(Switch::Device(mac("00:00:5e:00:53:01"))), "this is the router itself"),
+        (Order::Off(Switch::Device(mac(DEMO_GARAGE))), "this is a satellite"),
     ] {
         assert_eq!(why(order), wanted);
         assert!(gate.contains(&format!("fail \"{wanted}\"")), "{wanted}");

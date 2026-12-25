@@ -86,6 +86,21 @@ fn a_cable_is_as_fast_as_its_jack() {
 }
 
 #[test]
+fn what_is_switched_off_at_the_router() {
+    let mut w = World::new();
+    let of = |s: &Snapshot| (s.router.lights, s.router.ports_off.clone(), s.router.kept_out.clone());
+    assert_eq!(of(&w.step()), (None, None, None), "the script is too old");
+    w.poll.switches = Some(Switches { lights: Some(false), ports_off: vec![3], blocked: Some(vec![DESK]) });
+    let off = (Some(false), Some(vec![3]), Some(vec![DESK]));
+    assert_eq!(of(&w.step()), off);
+    // A poll that was cut off before it came to that says nothing new.
+    (w.poll.switches, w.poll.complete) = (None, false);
+    assert_eq!(of(&w.step()), off);
+    (w.poll.switches, w.poll.complete) = (Some(Switches::default()), true);
+    assert_eq!(of(&w.step()), (None, Some(vec![]), None));
+}
+
+#[test]
 fn radios_that_share_a_chip_are_one() {
     let mut w = World::new();
     let on = |name, role, mhz, chip: &str| Radio { chip: Some(chip.into()), ..radio(name, role, mhz) };

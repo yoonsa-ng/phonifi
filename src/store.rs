@@ -19,6 +19,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../migrations/0003_labels.sql"),
     include_str!("../migrations/0004_internet_router_devices.sql"),
     include_str!("../migrations/0005_people_and_ports.sql"),
+    include_str!("../migrations/0007_blocked.sql"),
 ];
 
 /// Devices first seen this soon after the first ones are known, not new.
@@ -35,6 +36,8 @@ pub struct Store {
     conn: Mutex<Connection>,
     /// A copy of the table: every poll and every open page asks for it.
     labels: Mutex<Arc<HashMap<Mac, Label>>>,
+    /// The same for what is switched off.
+    switched_off: Mutex<Arc<Vec<SwitchedOff>>>,
 }
 
 impl Store {
@@ -50,7 +53,12 @@ impl Store {
         });
         let conn = conn.with_context(|| format!("cannot use the history database {}", path.display()))?;
         let labels = read_labels(&conn).context("cannot read the names of devices")?;
-        Ok(Store { conn: Mutex::new(conn), labels: Mutex::new(Arc::new(labels)) })
+        let off = read_switched_off(&conn).context("cannot read what is switched off")?;
+        Ok(Store {
+            conn: Mutex::new(conn),
+            labels: Mutex::new(Arc::new(labels)),
+            switched_off: Mutex::new(Arc::new(off)),
+        })
     }
 
     /// A panic elsewhere rolled its transaction back, so the connection is
@@ -327,6 +335,26 @@ impl Store {
             all.insert(*mac, label);
         }
         Ok(true)
+    }
+
+    /// What the owner switched off, the oldest first.
+    pub fn switched_off(&self) -> Arc<Vec<SwitchedOff>> {
+        self.switched_off.lock().unwrap_or_else(PoisonError::into_inner).clone()
+    }
+
+    /// Remembers that something is to be off, or that it is not any more.
+    pub fn remember_switch(&self, what: Switch, off: Option<&SwitchedOff>) -> anyhow::Result<()> {
+        let mut all = self.switched_off.lock().unwrap_or_else(PoisonError::into_inner);
+        let conn = self.conn();
+        match off {
+            Some(o) => conn.execute(
+                "REPLACE INTO switched_off (what, name, since) VALUES (?1, ?2, ?3)",
+                params![what.to_string(), o.name, o.since],
+            )?,
+            None => conn.execute("DELETE FROM switched_off WHERE what = ?1", [what.to_string()])?,
+        };
+        *all = Arc::new(read_switched_off(&conn)?);
+        Ok(())
     }
 
     /// Returns the new row's id.
@@ -848,6 +876,16 @@ fn read_labels(conn: &Connection) -> anyhow::Result<HashMap<Mac, Label>> {
     Ok(out)
 }
 
+fn read_switched_off(conn: &Connection) -> anyhow::Result<Vec<SwitchedOff>> {
+    let mut q = conn.prepare("SELECT what, name, since FROM switched_off ORDER BY since, what")?;
+    let mut rows = q.query([])?;
+    let mut out = vec![];
+    while let Some(r) = rows.next()? {
+        out.push(SwitchedOff { what: r.get::<_, String>(0)?.parse()?, name: r.get(1)?, since: r.get(2)? });
+    }
+    Ok(out)
+}
+
 const ACKNOWLEDGE: &str =
     "UPDATE devices SET is_new = 0, acknowledged_at = coalesce(acknowledged_at, ?2) WHERE mac = ?1";
 
@@ -997,6 +1035,30 @@ mod tests {
             ActionCounts { satellite_reboots: 1, router_reboots: 1, disconnects: 0, walks_saved: 1 }
         );
         assert!(s.save_action(&Action { id: 99, ..a }).is_err());
+    }
+
+    #[test]
+    fn what_is_switched_off_is_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("h.db");
+        let device = Switch::Device("02:00:5e:00:53:31".parse().unwrap());
+        let tablet = SwitchedOff { what: device, name: Some("Tablet".into()), since: 100 };
+        let port = SwitchedOff { what: Switch::Port(3), name: None, since: 50 };
+        {
+            let store = Store::open(&path).unwrap();
+            assert!(store.switched_off().is_empty());
+            store.remember_switch(device, Some(&tablet)).unwrap();
+            store.remember_switch(Switch::Port(3), Some(&port)).unwrap();
+            // Again: it is the same thing, not a second one.
+            store.remember_switch(Switch::Port(3), Some(&port)).unwrap();
+            assert_eq!(*store.switched_off(), [port.clone(), tablet.clone()]);
+        }
+        let store = Store::open(&path).unwrap();
+        assert_eq!(*store.switched_off(), [port, tablet.clone()]);
+        store.remember_switch(Switch::Port(3), None).unwrap();
+        store.remember_switch(Switch::Lights, None).unwrap();
+        assert_eq!(*store.switched_off(), [tablet]);
+        assert_eq!(*Store::open(&path).unwrap().switched_off(), *store.switched_off());
     }
 
     #[test]

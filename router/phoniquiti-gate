@@ -1,5 +1,5 @@
 #!/bin/sh
-# The only program Phoniquiti's SSH key can run on the router. It accepts four
+# The only program Phoniquiti's SSH key can run on the router. It accepts ten
 # requests and refuses everything else; docs/poll-format.md describes them and
 # the text `poll` prints. Written for BusyBox 1.24 ash.
 
@@ -106,20 +106,32 @@ number() {
     case $value in '' | *[!0-9]*) value=0 ;; esac
 }
 
-# The jacks, numbered as on the case: NETGEAR's own scripts have this table.
-# Sets `jacks` to the numbers the bridge gives those of the home network.
-ports() {
-    model= jacks=
+net=$ROOT/sys/class/net
+
+read_model() {
+    model=
     [ ! -r "$ROOT/tmp/orbi_project" ] || read -r model <"$ROOT/tmp/orbi_project"
-    net=$ROOT/sys/class/net
+}
+
+# Sets `jack` to the number on the case for eth$1. NETGEAR's own scripts have
+# this table.
+jack_of() {
+    case $model:$1 in
+        Orbipro6:5) jack=1 ;;
+        Orbipro6:*) jack=$(($1 + 1)) ;;
+        *) jack=$1 ;;
+    esac
+}
+
+# The jacks, numbered as on the case. Sets `jacks` to the numbers the bridge
+# gives those of the home network.
+ports() {
+    jacks=
+    read_model
     printf '@@ports\n'
     for n in 1 2 3 4 5; do
         [ -d "$net/eth$n" ] || continue
-        case $model:$n in
-            Orbipro6:5) jack=1 ;;
-            Orbipro6:*) jack=$((n + 1)) ;;
-            *) jack=$n ;;
-        esac
+        jack_of "$n"
         side=lan
         if [ -e "$net/brwan/brif/eth$n" ]; then
             side=wan
@@ -148,6 +160,74 @@ plugged() {
         }
         $3 == "no" && ($1 in jack) && length($2) == 17 && $2 !~ /[^0-9A-Fa-f:]/ { print $2, jack[$1] }
     '
+}
+
+# Whether interface $1 is switched on. If nothing says so, it counts as on.
+switched_on() {
+    flags=
+    [ ! -r "$net/$1/flags" ] || read -r flags <"$net/$1/flags"
+    case $flags in 0x | 0x*[!0123456789abcdefABCDEF]* | 0x?????????*) return 0 ;; 0x*) ;; *) return 0 ;; esac
+    [ "$(($flags & 1))" = 1 ]
+}
+
+# Sets `rules` to what the router's bridge filter holds for Phoniquiti, as
+# words: `chain` if its own chain is there, `first:FORWARD` if that is asked
+# before anything else, `from:<mac>` and `to:<mac>` for whose traffic it drops.
+read_rules() {
+    rules=
+    listing=$(ebtables -L 2>/dev/null) || return 1
+    # Addresses come without their leading zeros: 0:0:5e:0:53:31.
+    rules=$(printf '%s\n' "$listing" | awk '
+        $1 == "Bridge" && $2 == "chain:" {
+            chain = $3; sub(/,$/, "", chain); row = 0
+            if (chain == "PHONIQUITI" && $NF == "RETURN") printf "chain "
+            next
+        }
+        NF == 0 || chain == "" { next }
+        chain != "PHONIQUITI" {
+            if (++row == 1 && NF == 2 && $1 == "-j" && $2 == "PHONIQUITI") printf "first:%s ", chain
+            next
+        }
+        NF == 4 && ($1 == "-s" || $1 == "-d") && $3 == "-j" && $4 == "DROP" && split(tolower($2), part, ":") == 6 {
+            mac = ""
+            for (i = 1; i <= 6; i++) mac = mac ":" substr("0" part[i], length(part[i]))
+            printf "%s:%s ", ($1 == "-s" ? "from" : "to"), substr(mac, 2)
+        }
+    ')
+    rules=" $rules "
+}
+
+holds() {
+    case $rules in *" $1 "*) return 0 ;; esac
+    return 1
+}
+
+# Whether device $1 is really kept out. A rule that is asked too late, or in one
+# direction only, does not count.
+keeps_out() {
+    for word in chain first:INPUT first:FORWARD first:OUTPUT "from:$1" "to:$1"; do holds "$word" || return 1; done
+}
+
+# What is switched off or kept out, as the router has it now: a restart forgets
+# all of it. Reads only.
+switches() {
+    printf '@@switches\n'
+    case $(first_line "$ROOT/tmp/led_state") in
+        0) echo 'lights off' ;;
+        1) echo 'lights on' ;;
+    esac
+    for n in 1 2 3 4 5; do
+        [ -d "$net/eth$n" ] && ! switched_on "eth$n" || continue
+        jack_of "$n"
+        printf 'port %s off\n' "$jack"
+    done
+    if read_rules; then
+        for rule in $rules; do
+            case $rule in from:*) ! keeps_out "${rule#from:}" || printf 'blocked %s\n' "${rule#from:}" ;; esac
+        done
+    else
+        echo 'blocked ?'
+    fi
 }
 
 # The hottest place on the chip, in degrees Celsius.
@@ -324,6 +404,7 @@ poll() {
     for c in $chips; do air "${c%=*}" "${c#*=}" "$units $satellites" & done
     wait
     plugged
+    switches
 
     f=$ROOT/tmp/netscan/satellite_attached_dev
     if [ -r "$f" ]; then
@@ -423,6 +504,199 @@ kick() {
     fail "this device is not on the router's own Wi-Fi"
 }
 
+# NETGEAR's own ceiling_led_control.sh does it like this. `save` keeps the
+# colours for `recover`, so it must not run again while the lights are off.
+lights() {
+    command -v ledcontrol >/dev/null 2>&1 || fail "this router has no way to switch its lights"
+    state=$(first_line "$ROOT/tmp/led_state")
+    case $1:$state in
+        off:0)
+            # One can come back on by itself, such as the internet's.
+            for led in power all; do ledcontrol -n "$led" -s off; done
+            ;;
+        off:*)
+            for led in power all; do ledcontrol -n "$led" -c save -s off; done
+            echo 0 >"$ROOT/tmp/led_state"
+            ;;
+        on:0)
+            for led in power all; do ledcontrol -n "$led" -c recover -s on; done
+            echo 1 >"$ROOT/tmp/led_state"
+            ;;
+    esac >/dev/null 2>&1
+    echo ok
+}
+
+# Whether address $1 is one of the Orbi unit $2. The radios and ports of a unit
+# share its middle four bytes, and the last one counts up.
+same_unit() {
+    one=${1#??} two=${2#??}
+    [ "${one%??}" = "${two%??}" ] || return 1
+    apart=$((0x${1##*:} - 0x${2##*:}))
+    [ "$apart" -gt -16 ] && [ "$apart" -lt 16 ]
+}
+
+# Sets `satellites` to the addresses of all satellites on record.
+list_satellites() {
+    satellites=
+    n=1
+    while [ "$n" -le 8 ] && read_satellite "$n"; do
+        [ -z "$mac" ] || satellites="$satellites $(lower "$mac")"
+        n=$((n + 1))
+    done
+}
+
+# Sets `caller` to the address of the computer that asks, or refuses: whoever
+# cannot be found must not cut a cable that could be its own. The connection is
+# the SSH server's word, not the caller's.
+find_caller() {
+    caller=
+    set -- ${SSH_CONNECTION:-${SSH_CLIENT-}}
+    from=${1-}
+    from=${from#::ffff:}
+    if is_ipv4 "$from" && [ -r "$ROOT/proc/net/arp" ]; then
+        while read -r addr hw state m mask device; do
+            [ "$addr" = "$from" ] && [ "$device" = br-lan ] && [ "$state" != 0x0 ] || continue
+            case $m in $MAC) caller=$(lower "$m") ;; esac
+        done <"$ROOT/proc/net/arp"
+    fi
+    [ -n "$caller" ] || fail "the router cannot tell where Phoniquiti itself is connected"
+}
+
+# Sets `eth` to the interface of jack $1 and `wan` to those of the internet, or
+# refuses. The cable to the internet is never touched.
+find_jack() {
+    eth= wan=
+    read_model
+    for n in 1 2 3 4 5; do
+        [ -d "$net/eth$n" ] || continue
+        jack_of "$n"
+        [ "$jack" != "$1" ] || eth=eth$n
+        if [ "$model:$n" = Orbipro6:5 ] || [ -e "$net/brwan/brif/eth$n" ]; then wan="$wan eth$n"; fi
+    done
+    [ -n "$eth" ] || fail "the router has no such port"
+    case " $wan " in *" $eth "*) fail "this port is the one to the internet" ;; esac
+}
+
+# Sets interface $eth to $1, up or down, and looks whether it is.
+switch_port() {
+    ip link set "$eth" "$1" >/dev/null 2>&1
+    now=down
+    ! switched_on "$eth" || now=up
+    [ "$now" = "$1" ] || fail "the router did not switch this port"
+    echo ok
+}
+
+port_off() {
+    find_jack "$1"
+    [ -n "$wan" ] || fail "the router does not say which port is the one to the internet"
+    at=
+    [ ! -r "$net/$eth/brport/port_no" ] || read -r at <"$net/$eth/brport/port_no"
+    case $at in 0x$x | 0x$x$x) at=$(($at)) ;; *) fail "this port is not part of the home network" ;; esac
+    find_caller
+    list_satellites
+    here=
+    IFS=$NL
+    for line in $(brctl showmacs br-lan 2>/dev/null | tr ABCDEF abcdef); do
+        IFS=$WS
+        set -- $line
+        [ $# -ge 3 ] && [ "$3" = no ] || continue
+        [ "$2" != "$caller" ] || here=$1
+        [ "$1" = "$at" ] || continue
+        for s in $satellites; do
+            ! same_unit "$2" "$s" || fail "a satellite is connected through this port"
+        done
+    done
+    IFS=$WS
+    [ -n "$here" ] || fail "the router cannot tell where Phoniquiti itself is connected"
+    [ "$here" != "$at" ] || fail "Phoniquiti itself is connected through this port"
+    switch_port down
+}
+
+port_on() {
+    find_jack "$1"
+    switch_port up
+}
+
+# Whether radio $1 already keeps a list of whom to turn away. The kind of its
+# list is never changed: another kind would lock everybody else out.
+turns_away() {
+    kind=$(iwpriv "$1" get_maccmd 2>/dev/null)
+    case $kind in *get_maccmd:2 | *get_maccmd:2[!0-9]*) return 0 ;; esac
+    return 1
+}
+
+# Calls iwpriv with each $1 and device $want on the radios for devices.
+on_radios() {
+    read_topology >/dev/null
+    for r in $normal; do
+        # Never where a satellite could be.
+        case " $backhaul " in *" $r "*) continue ;; esac
+        turns_away "$r" || continue
+        for verb in $1; do iwpriv "$r" "$verb" "$want" >/dev/null 2>&1; done
+    done
+}
+
+# Takes both rules for device $want out, however often they are there.
+drop_rules() {
+    for side in -s -d; do
+        for again in 1 2 3; do ebtables -D PHONIQUITI "$side" "$want" -j DROP >/dev/null 2>&1 || break; done
+    done
+}
+
+block() {
+    want=$(lower "$1")
+    case $want in
+        ?[13579bdf]:* | 00:00:00:00:00:00) fail "this is not the address of one device" ;;
+    esac
+    set +f
+    set -- "$net"/*/address
+    set -f
+    for f in "$@"; do
+        m=$(first_line "$f")
+        case $m in $MAC) ! same_unit "$want" "$m" || fail "this is the router itself" ;; esac
+    done
+    list_satellites
+    for s in $satellites; do ! same_unit "$want" "$s" || fail "this is a satellite"; done
+    find_caller
+    [ "$want" != "$caller" ] || fail "Phoniquiti itself runs on this device"
+
+    # The bridge sees everything that passes the router, from the satellites
+    # too. Whoever is not in this chain goes on to NETGEAR's own rules.
+    read_rules || fail "the router's filter does not answer"
+    if ! keeps_out "$want"; then
+        holds chain || ebtables -N PHONIQUITI -P RETURN >/dev/null 2>&1 ||
+            ebtables -P PHONIQUITI RETURN >/dev/null 2>&1 || fail "the router did not take the block"
+        holds "from:$want" || ebtables -A PHONIQUITI -s "$want" -j DROP >/dev/null 2>&1
+        holds "to:$want" || ebtables -A PHONIQUITI -d "$want" -j DROP >/dev/null 2>&1
+        for chain in INPUT FORWARD OUTPUT; do
+            ! holds "first:$chain" || continue
+            for again in 1 2 3; do ebtables -D "$chain" -j PHONIQUITI >/dev/null 2>&1 || break; done
+            ebtables -I "$chain" -j PHONIQUITI >/dev/null 2>&1
+        done
+        # NETGEAR's scripts change the same table, and the last one wins.
+        if ! read_rules || ! keeps_out "$want"; then
+            drop_rules
+            fail "the router did not take the block"
+        fi
+    fi
+    # Connections that already run take a short cut past the filter. This ends
+    # the short cuts, not the connections.
+    f=$ROOT/sys/kernel/debug/ecm/ecm_db/defunct_all
+    [ ! -f "$f" ] || { echo 1 >"$f"; } 2>/dev/null
+    # On top of that, the router's own Wi-Fi turns it away.
+    on_radios "addmac kickmac"
+    echo ok
+}
+
+unblock() {
+    want=$(lower "$1")
+    drop_rules
+    on_radios delmac
+    read_rules || fail "the router's filter does not answer"
+    ! holds "from:$want" && ! holds "to:$want" || fail "the router did not let it back"
+    echo ok
+}
+
 request=${SSH_ORIGINAL_COMMAND-}
 unset SSH_ORIGINAL_COMMAND
 # Each pattern has to match the whole request, line breaks included.
@@ -431,6 +705,12 @@ case $request in
     reboot-router) reboot_router ;;
     "reboot-satellite "$MAC) reboot_satellite "${request#reboot-satellite }" ;;
     "kick "$MAC) kick "${request#kick }" ;;
+    "lights on") lights on ;;
+    "lights off") lights off ;;
+    "port-off "[123456789]) port_off "${request#port-off }" ;;
+    "port-on "[123456789]) port_on "${request#port-on }" ;;
+    "block "$MAC) block "${request#block }" ;;
+    "unblock "$MAC) unblock "${request#unblock }" ;;
     *)
         echo refused >&2
         exit 2

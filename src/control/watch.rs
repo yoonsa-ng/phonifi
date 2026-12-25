@@ -102,7 +102,7 @@ pub fn is_live(s: &Snapshot, now: Ts) -> bool {
 }
 
 /// When something began that had lasted so long at the time of a poll.
-fn began(polled: Ts, lasted_s: Option<u64>) -> Option<Ts> {
+pub fn began(polled: Ts, lasted_s: Option<u64>) -> Option<Ts> {
     polled.checked_sub(i64::try_from(lasted_s?).ok()?)
 }
 

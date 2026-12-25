@@ -10,7 +10,7 @@ use crate::control::{Commander, NotDone, Order, Sending};
 use crate::discover::{Clue, Heard};
 use crate::history::History;
 use crate::internet::MadeUp;
-use crate::model::{LabelChange, SatState, Ts};
+use crate::model::{LabelChange, SatState, Switch, Ts};
 use crate::source::{RawPoll, Source, SourceError};
 use crate::store::Store;
 use std::net::Ipv4Addr;
@@ -112,6 +112,18 @@ impl DemoCommander {
                 }
                 Some(_) => {}
             },
+            Order::Off(Switch::Port(1)) | Order::On(Switch::Port(1)) => {
+                return refused("this port is the one to the internet");
+            }
+            Order::Off(Switch::Port(6..)) | Order::On(Switch::Port(6..)) => {
+                return refused("the router has no such port");
+            }
+            Order::Off(Switch::Device(mac)) if mac.same_unit(&net::Unit::Router.mac()) => {
+                return refused("this is the router itself");
+            }
+            Order::Off(Switch::Device(mac)) if net::Unit::SATELLITES.iter().any(|u| mac.same_unit(&u.mac())) => {
+                return refused("this is a satellite");
+            }
             _ => {}
         }
         self.stage.orders.lock().unwrap_or_else(PoisonError::into_inner).push((t, order));
