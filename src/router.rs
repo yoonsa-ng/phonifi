@@ -1,8 +1,9 @@
-//! The SSH link to the router: runs the system's `ssh` with one of the four
+//! The SSH link to the router: runs the system's `ssh` with one of the few
 //! requests the router allows. `poll` reads; the others are the buttons.
 
 use crate::config::{CanaryConfig, Config};
 use crate::control::{Commander, NotDone, Order, Sending};
+use crate::model::Switch;
 use crate::source::{RawPoll, Source, SourceError};
 use anyhow::bail;
 use std::io::ErrorKind;
@@ -101,7 +102,7 @@ impl Line {
         command
     }
 
-    /// `request`: one of the four that `phoniquiti-gate` knows.
+    /// `request`: one of those that `phoniquiti-gate` knows.
     fn request(&self, request: &str) -> Command {
         self.ssh(&["--", &self.host, request])
     }
@@ -142,12 +143,18 @@ impl Commander for RouterCommander {
 }
 
 /// The router's word for an order. Nothing in it comes from outside but the
-/// digits of an address.
+/// digits of an address or a jack.
 fn words(order: Order) -> String {
     match order {
         Order::Disconnect(mac) => format!("kick {mac}"),
         Order::RebootSatellite(mac) => format!("reboot-satellite {mac}"),
         Order::RebootRouter => "reboot-router".into(),
+        Order::Off(Switch::Lights) => "lights off".into(),
+        Order::On(Switch::Lights) => "lights on".into(),
+        Order::Off(Switch::Port(n)) => format!("port-off {n}"),
+        Order::On(Switch::Port(n)) => format!("port-on {n}"),
+        Order::Off(Switch::Device(mac)) => format!("block {mac}"),
+        Order::On(Switch::Device(mac)) => format!("unblock {mac}"),
     }
 }
 
@@ -404,6 +411,12 @@ mod tests {
             (Order::Disconnect(m), "kick 00:00:5e:00:53:10"),
             (Order::RebootSatellite(m), "reboot-satellite 00:00:5e:00:53:10"),
             (Order::RebootRouter, "reboot-router"),
+            (Order::Off(Switch::Lights), "lights off"),
+            (Order::On(Switch::Lights), "lights on"),
+            (Order::Off(Switch::Port(3)), "port-off 3"),
+            (Order::On(Switch::Port(3)), "port-on 3"),
+            (Order::Off(Switch::Device(m)), "block 00:00:5e:00:53:10"),
+            (Order::On(Switch::Device(m)), "unblock 00:00:5e:00:53:10"),
         ] {
             *expected.last_mut().unwrap() = request;
             assert_eq!(arguments(&link.commander().line.request(&words(order))), expected);
@@ -640,6 +653,9 @@ mod tests {
                 let mac = crate::model::Mac(bytes);
                 assert!(words(Order::Disconnect(mac)).strip_prefix("kick ").is_some_and(is_mac));
                 assert!(words(Order::RebootSatellite(mac)).strip_prefix("reboot-satellite ").is_some_and(is_mac));
+                let device = Switch::Device(mac);
+                assert!(words(Order::Off(device)).strip_prefix("block ").is_some_and(is_mac));
+                assert!(words(Order::On(device)).strip_prefix("unblock ").is_some_and(is_mac));
             }
         }
         assert_eq!(words(Order::RebootRouter), "reboot-router");

@@ -1,7 +1,7 @@
 // The router itself: its jacks as a picture, how it is doing, and how warm.
 import { arrange, ask, chip, el, fmt, has, live, name, onState, put, svg, whileOn } from "./core.js";
 import { askRouter, historyPart, lanes, NEEDS_SCRIPT, rangeButtons, single } from "./chart.js";
-import { controlButton } from "./controls.js";
+import { buttonsKnown, controlButton, onButtons, switchedOff, whyNoSwitch } from "./controls.js";
 
 const degrees = (v) => `${Math.round(v)} °C`;
 const mbps = (v) => `${fmt.rate(v)} Mbps`;
@@ -23,7 +23,7 @@ export function mountRouter(ports, before, now, heat) {
     values[label] = el("dd", "value");
     list.append(el("div", "tile", el("dt", "soft", label), values[label]));
   }
-  now.body.append(list, el("div", "buttons", controlButton("reboot_router", null)));
+  now.body.append(list, el("div", "buttons", controlButton("lights", null), controlButton("reboot_router", null)));
   onState(({ router: r }) => {
     const show = (label, value, words) => put(values[label], has(value) ? words(value) : "–");
     show("Running for", r.uptime_s, fmt.duration);
@@ -59,17 +59,18 @@ function mountPorts({ body }) {
   ];
   const key = el("div", "legend", ...lamps.map(([look, text]) => el("span", "item", el("span", `lamp ${look}`), text)));
   const about = el("p", "soft hint", "A satellite reports only the ports that a device is on.");
-  body.append(none, units, key, about);
+  const switching = el("p", "soft hint");
+  body.append(none, units, key, about, switching);
   const kept = new Map();
 
-  onState((state) => {
+  const draw = (state) => {
     const { ports } = state.router;
     none.hidden = ports.length > 0;
     const plugged = (satellite, port) =>
       state.clients.filter((c) => c.link === "wired" && (c.satellite || null) === satellite && c.port === port);
     const all = ports.length ? [{
       key: "router", title: "Router",
-      jacks: ports.map((p) => ({ ...p, devices: p.internet ? [] : plugged(null, p.port) })),
+      jacks: ports.map((p) => ({ ...p, own: !p.internet, devices: p.internet ? [] : plugged(null, p.port) })),
     }] : [];
     for (const s of state.satellites) {
       const cabled = state.clients.filter((c) => c.link === "wired" && c.satellite === s.mac && has(c.port));
@@ -85,13 +86,18 @@ function mountPorts({ body }) {
     }
     key.hidden = !all.length;
     about.hidden = !all.some((u) => u.key !== "router");
+    const why = whyNoSwitch("ports");
+    put(switching, why && `Ports cannot be switched off from here. ${why}`);
+    switching.hidden = !ports.length || !why || !buttonsKnown();
     arrange(units, all.map((u) => {
       if (!kept.has(u.key)) kept.set(u.key, newUnit());
       const unit = kept.get(u.key);
       unit.fill(u);
       return unit.element;
     }));
-  });
+  };
+  onState(draw);
+  onButtons(() => live.state && draw(live.state));
 }
 
 const DAYS = [{ hours: 24, label: "24 hours" }, { hours: 72, label: "3 days" }, { hours: 168, label: "7 days" }];
@@ -179,16 +185,26 @@ function newJack() {
   const speed = el("p", "jack-speed");
   const who = el("div", "jack-who");
   const flow = el("p", "soft numbers");
-  const element = el("li", "jack", picture, el("div", "", label, speed, who, flow));
+  const texts = el("div", "", label, speed, who, flow);
+  const element = el("li", "jack", picture, texts);
   let shown = "";
+  let control = null;
   return {
     element,
     fill(j) {
-      const [text, look] = speedOf(j.link_mbps);
+      // Only the router's own can be switched, and not the one to the internet.
+      const { off, wanted } = j.own ? switchedOff("ports", j) : {};
+      const [text, look] = off ? ["Switched off", "empty"] : speedOf(j.link_mbps);
       element.className = `jack ${look}`;
       put(label, j.internet ? "Internet" : `Port ${j.port}`);
-      if (look === "slow" && !speed.querySelector(".chip")) speed.replaceChildren(chip(text, "warning"));
-      else if (speed.textContent !== text) speed.replaceChildren(text);
+      const mark = look === "slow" || off;
+      if (speed.textContent !== text || Boolean(speed.querySelector(".chip")) !== Boolean(mark)) {
+        speed.replaceChildren(mark ? chip(text, "warning") : text);
+      }
+      // What is off can always be switched on again.
+      const useful = j.own && (off || wanted || !whyNoSwitch("ports"));
+      if (useful && !control) texts.append(control = controlButton("ports", { port: j.port }));
+      if (!useful && control) control = control.remove() || null;
       const list = j.devices.map((c) => `${c.mac} ${c.name}`).join("\n");
       if (list !== shown) {
         shown = list;
@@ -200,7 +216,7 @@ function newJack() {
       }
       // From the port's side: "to" goes out through it. On the internet's
       // port that is the upload.
-      const known = j.link_mbps && has(j.to_mbps) && has(j.from_mbps) && !live.stale;
+      const known = !off && j.link_mbps && has(j.to_mbps) && has(j.from_mbps) && !live.stale;
       // It breaks between the two, not inside them.
       const flowing = (mbps, way) => `${fmt.rate(mbps)} Mbps ${way}`.replaceAll(" ", "\u00a0");
       const [out, back] = j.internet ? ["up", "down"] : ["to it", "from it"];

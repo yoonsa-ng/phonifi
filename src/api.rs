@@ -126,6 +126,7 @@ fn web_page() -> Router<AppState> {
         "/rail.js", JS, "rail.js";
         "/path.js", JS, "path.js";
         "/people.js", JS, "people.js";
+        "/blocked.js", JS, "blocked.js";
         "/active.js", JS, "active.js";
         "/alerts.js", JS, "alerts.js";
         "/stats.js", JS, "stats.js";
@@ -286,7 +287,9 @@ async fn current_state(State(s): State<AppState>) -> Result<Json<Snapshot>, Refu
     // While the router is silent, nobody knows who is missing.
     if gone && !picture.freshness.stale {
         picture.missing = history(&s, move |store| store.missing(now())).await?;
-        picture.missing.retain(|m| !connected.contains(&m.mac));
+        // Whoever is blocked is gone on purpose.
+        let blocked = |mac| picture.router.blocked.iter().any(|b| b.mac == mac);
+        picture.missing.retain(|m| !connected.contains(&m.mac) && !blocked(m.mac));
     }
     Ok(Json(picture))
 }
@@ -301,6 +304,7 @@ pub(crate) fn snapshot(s: &AppState) -> Snapshot {
     for c in &mut snapshot.clients {
         put_label(c, labels.get(&c.mac));
     }
+    s.controls.show(&mut snapshot, &labels);
     sort_clients(&mut snapshot.clients);
     snapshot
 }

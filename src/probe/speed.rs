@@ -370,8 +370,10 @@ mod tests {
                 assert_eq!(failed(way, tool), trouble, "{way:?}");
             }
         }
-        // What the pipes take in is no upload.
-        assert_eq!(failed(Way::Up, |_, _, _| pretend("hang")), Trouble::BrokeOff);
+        // What the pipes take in is no upload. All of them are full by the end
+        // of a real climb, also where programs start slowly.
+        let hung = flow(|_, _, _| pretend("hang"), Way::Up, SERVER, 3, CLIMB);
+        assert_eq!(hung.unwrap_err(), Trouble::BrokeOff);
     }
 
     #[test]

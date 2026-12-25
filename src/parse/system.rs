@@ -2,7 +2,7 @@
 
 use super::sections::Sections;
 use super::{Problems, MAX_LIST};
-use crate::model::{AirReport, Mac, PortReport, Radio, RadioRole, SystemInfo};
+use crate::model::{AirReport, Mac, PortReport, Radio, RadioRole, Switches, SystemInfo};
 use std::collections::HashMap;
 
 pub fn system(sections: &Sections, problems: &mut Problems) -> SystemInfo {
@@ -110,6 +110,33 @@ pub fn jacks(sections: &Sections, problems: &mut Problems) -> Vec<(Mac, u8)> {
         }
     }
     jacks
+}
+
+/// What is switched off. A script that cannot switch anything has no such
+/// section.
+pub fn switches(sections: &Sections, problems: &mut Problems) -> Option<Switches> {
+    let section = sections.first("switches")?;
+    let mut lights = None;
+    let mut ports_off = vec![];
+    let mut blocked = Some(vec![]);
+    for line in section.lines().take(MAX_LIST) {
+        match *line.split_whitespace().collect::<Vec<_>>() {
+            ["lights", "on"] => lights = Some(true),
+            ["lights", "off"] => lights = Some(false),
+            // The router's filter did not answer.
+            ["blocked", "?"] => blocked = None,
+            ["port", n, "off"] if n.parse().is_ok_and(|n: u8| (1..=16).contains(&n)) => {
+                ports_off.extend(n.parse::<u8>());
+            }
+            ["blocked", mac] if mac.parse::<Mac>().is_ok() => {
+                if let Some(blocked) = &mut blocked {
+                    blocked.extend(mac.parse::<Mac>());
+                }
+            }
+            _ => problems.add("Part of what is switched off at the router could not be read."),
+        }
+    }
+    Some(Switches { lights, ports_off, blocked })
 }
 
 /// How busy the air is around each Wi-Fi chip.

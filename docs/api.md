@@ -28,7 +28,11 @@ known data and must be shown greyed out, with `freshness.error`.
              "ports": [{"port": 1, "internet": true, "link_mbps": 2500, "to_mbps": 2.1, "from_mbps": 19.4}],
              "radios": [{"chip": "wifi1", "band": "2.4", "channel": 11, "for_devices": true,
                          "for_satellites": true, "own_pct": 5.0, "others_pct": 46.0,
-                         "networks": 14, "client_count": 4}]},
+                         "networks": 14, "client_count": 4}],
+             "lights": null, "ports_off": [4],
+             "wanted_off": {"lights": false, "ports": [4]},
+             "blocked": [{"mac": "02:00:5e:00:53:44", "name": "Old phone", "since": 1768430000,
+                          "wanted": true, "in_place": true, "connected": false}]},
   "internet": {"answers": true, "ms": 10.4, "since": 1768430000, "fault": null},
   "satellites": [{
     "mac": "00:00:5e:00:53:10", "name": "Upstairs", "ip": "192.168.1.24",
@@ -47,7 +51,7 @@ known data and must be shown greyed out, with `freshness.error`.
     "link": "wifi", "band": "5", "port": null, "here": {"since": 1768433400, "witnessed": true}, "tx_mbps": 866, "rx_mbps": 866, "signal_dbm": null,
     "signal_score": 56, "connected_s": 6600, "tx_bytes": null, "rx_bytes": null,
     "to_mbps": null, "from_mbps": null, "owner": "Sam", "watched": false,
-    "is_new": false, "private_mac": false, "first_seen": 1768000000
+    "is_new": false, "blocked": false, "private_mac": false, "first_seen": 1768000000
   }],
   "missing": [{"mac": "00:00:5e:00:53:4c", "name": "NAS", "since": 1768439000}]
 }
@@ -63,7 +67,8 @@ known data and must be shown greyed out, with `freshness.error`.
 - `automatic`: the name and kind without the owner's.
 - `owner`: whose it is, as typed on the page. Nobody guesses it. `watched`: it
   is worth a warning when it is gone. `missing` lists the watched devices that
-  are not connected; it is empty while the data is stale.
+  are not connected, except those that are blocked; it is empty while the data
+  is stale.
 - `to_mbps` and `from_mbps`: what flows right now. Known on the router's own
   Wi-Fi, and for a wired device that has one of the router's jacks to itself.
 - `model` and `announced_name` are what the device answered when it was asked.
@@ -87,6 +92,19 @@ known data and must be shown greyed out, with `freshness.error`.
   below 85 °C for a minute since.
 - `temperature_c`, the speeds, `ports` and the numbers in `radios` need the
   router script of 0.0.0.6 or later. Before that they are null or empty.
+- `lights`: false if they are switched off, true if somebody switched them on
+  again, null if nobody has used them since the router started, so they are on.
+- `ports_off`: the router's jacks that are switched off. Null if the script on
+  the router is too old to switch anything, or before the first poll. `lights`
+  is null then, too.
+- `wanted_off`: what the owner switched off here. It can differ from the
+  router's own word for a while: a restart of the router ends everything, and
+  Phoniquiti then does it again.
+- `blocked`: everybody who is kept out or should be, connected or not.
+  `in_place` is the router's word, null if it does not say. `wanted` is the
+  owner's; if it is false, somebody else blocked the device, and `since` is
+  null. `connected`: a satellite still lists it. A client's own `blocked` is
+  true if the router keeps it out now.
 - Clients are sorted by name. A satellite is not a client.
 
 ### `GET /api/history/backhaul?satellite=<mac>&hours=24`
@@ -268,7 +286,9 @@ Largest deduction first. The rules are in `src/score.rs`.
 
 ### `GET /api/actions?limit=50`
 ```json
-{"enabled": {"disconnect": true, "reboot_satellite": false, "reboot_router": false},
+{"enabled": {"disconnect": true, "reboot_satellite": false, "reboot_router": false,
+             "lights": true, "ports": false, "block": true},
+ "needs_script": false,
  "tested": false,
  "wait_until": {"router": null, "satellites": {"00:00:5e:00:53:10": 1768440300}},
  "counts": {"satellite_reboots": 1, "router_reboots": 0, "disconnects": 3, "walks_saved": 1},
@@ -279,7 +299,12 @@ Newest first; `limit` is 1 to 500. `wait_until`: a reboot is refused until
 then, because one was sent a moment ago. While the router reboots, the time
 given for the satellites is the latest possible one, 10 minutes. `tested` is
 false until the buttons have been tried on a real router; the page says so
-before it asks.
+before it asks. `needs_script`: the script on the router is too old for
+lights, ports and blocking. The other buttons work with it.
+
+The `kind` of an action is `disconnect`, `reboot_satellite`, `reboot_router`,
+`lights_off`, `lights_on`, `port_off`, `port_on`, `block` or `unblock`. A port
+has no `mac`, only a `name`: "Port 3".
 
 ### `GET /api/extras`
 ```json
@@ -324,6 +349,27 @@ the router, it is a `400`. `202 {"ok": true, "id": 7}` once the action is
 written down; what became of it appears in the list. `403` if the button is
 turned off in the settings, `404` for a device or satellite that is not
 connected or not known, `409` with the reason if it cannot be done now.
+
+### `POST /api/actions/lights`, `/port`, `/block`
+Bodies, answered like the ones above:
+
+```json
+{"on": false, "confirm": true}
+{"port": 3, "on": false, "confirm": true}
+{"mac": "...", "blocked": true, "confirm": true}
+```
+
+`404` for a jack the router does not have or a device never seen; the device
+need not be connected. `409` for the jack to the internet, for a satellite, and
+for what is so already. The router's script refuses more, because only it knows
+where Phoniquiti's own computer is connected; that shows as `failed` in the
+list.
+
+What is switched off or blocked is remembered. If the router forgets it, it is
+done again: once the router has been up for two minutes and every poll of half
+a minute says it is missing, then at most every five minutes and three times a
+day. Each time is an action and an event. With the button turned off in the
+settings this rests, but switching on again and allowing again always work.
 
 ## Errors
 `{"ok": false, "error": "a sentence for the owner"}` with 400, 403, 404, 405,

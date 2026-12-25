@@ -56,6 +56,7 @@ struct Read {
     /// By jack: speed, bytes in and out.
     ports: BTreeMap<u8, (u32, u64, u64)>,
     jacks: BTreeMap<String, u8>,
+    switches: Vec<String>,
     log: Vec<String>,
 }
 
@@ -115,6 +116,17 @@ fn read(bytes: &[u8]) -> Read {
                     assert!(out.ports[&number(jack)].0 > 0, "{l}");
                     assert!(out.jacks.insert(mac.into(), number(jack)).is_none());
                 }
+            }
+            ("switches", []) => {
+                for l in &body {
+                    let f: Vec<&str> = l.split(' ').collect();
+                    assert!(
+                        matches!(f[..], ["lights", "on" | "off"] | ["port", "2" | "3" | "4" | "5", "off"])
+                            || matches!(f[..], ["blocked", mac] if mac.starts_with("0") && mac.len() == 17),
+                        "{l}"
+                    );
+                }
+                out.switches = body.iter().map(|l| l.to_string()).collect();
             }
             ("internet", []) => assert_eq!(body, ["1"]),
             ("topology", []) => {
@@ -315,11 +327,13 @@ fn every_poll_has_the_routers_layout_and_the_right_moment() {
         let mut want = vec!["phoniquiti", "sys", "ports", "heat", "internet", "topology"];
         r.radios.iter().for_each(|_| want.extend(["radio", "sta"]));
         r.rows.iter().for_each(|_| want.push("ap"));
-        want.extend(["satellite", "satping", "satellite", "satping", "air", "air", "air", "jacks"]);
+        want.extend(["satellite", "satping", "satellite", "satping", "air", "air", "air", "jacks", "switches"]);
         want.extend(["satdevices", "linkrate", "linkrate"]);
         want.extend(["devices", "leases", "satlog", "end"]);
         assert_eq!(r.names, want, "at {t}");
         assert!(r.headers > r.radios.len(), "no repeated header at {t}");
+
+        assert!(r.switches.is_empty(), "nobody pressed anything");
 
         // Both satellites.
         let upstairs = match m {

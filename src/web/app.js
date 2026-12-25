@@ -5,6 +5,7 @@ import { mountHeader } from "./header.js";
 import { mountTopology } from "./topology.js";
 import { mountActive, mountAdvice } from "./active.js";
 import { mountPeople } from "./people.js";
+import { mountBlocked } from "./blocked.js";
 import { mountBackhaul } from "./backhaul.js";
 import { mountAbsent, mountClients } from "./clients.js";
 import { mountDevice } from "./device.js";
@@ -40,6 +41,7 @@ mount(mountExtras, panel("extras", "Beside the network", { wide: true }));
 mount(mountActions, panel("actions", "Actions", { wide: true }));
 
 mount(mountClients, panel("clients", "Devices", { wide: true, page: "devices" }));
+mount(mountBlocked, panel("blocked", "Blocked devices", { wide: true, page: "devices" }));
 mount(mountPeople, panel("people", "People", { wide: true, page: "devices" }));
 mount(mountAbsent, panel("absent", "Not connected now", { wide: true, page: "devices" }));
 mount(mountDevice,

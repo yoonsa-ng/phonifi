@@ -118,7 +118,13 @@ fake "$T/bin/config" <<'E'
 if [ "$1" = get ] && [ -f "$T/data/$2" ]; then cat "$T/data/$2"; else echo; fi
 E
 fake "$T/bin/ip" <<'E'
-[ -f "$T/data/routes" ] && cat "$T/data/routes"
+if [ "$1 $2" = "link set" ]; then
+    [ ! -e "$T/data/ip-fails" ] || exit 2
+    flags=$T/root/sys/class/net/$3/flags
+    if [ "$4" = up ]; then echo 0x1003 >"$flags"; else echo 0x1002 >"$flags"; fi
+else
+    [ -f "$T/data/routes" ] && cat "$T/data/routes"
+fi
 E
 fake "$T/bin/ping" <<'E'
 echo "PING $3 ($3): 56 data bytes"
@@ -138,9 +144,51 @@ E
 fake "$T/root/usr/sbin/soapclient" <<'E'
 [ ! -f "$T/data/soap-fails" ]
 E
-fake "$T/bin/iwpriv" </dev/null
+fake "$T/bin/iwpriv" <<'E'
+[ "$2" != get_maccmd ] || printf '%s      get_maccmd:%s  \n' "$1" "$(cat "$T/data/maccmd.$1")"
+E
+fake "$T/bin/ledcontrol" </dev/null
+# A bridge filter with a memory: a file of rules for each chain, and its policy.
+fake "$T/bin/ebtables" <<'E'
+eb=$T/data/eb
+[ ! -e "$T/data/eb-fails" ] || exit 255
+what=$1
+chain=${2-}
+if [ "$what" = -L ]; then
+    echo "Bridge table: filter"
+    for chain in INPUT FORWARD OUTPUT GUEST PHONIQUITI; do
+        [ -f "$eb/$chain" ] || continue
+        printf '\nBridge chain: %s, entries: %s, policy: %s\n' "$chain" "$(grep -c . "$eb/$chain")" "$(cat "$eb/$chain.policy")"
+        cat "$eb/$chain"
+    done
+    exit 0
+fi
+if [ "$what" = -N ]; then
+    [ ! -f "$eb/$chain" ] || exit 255
+    if [ "${3-}" = -P ]; then echo "$4"; else echo ACCEPT; fi >"$eb/$chain.policy"
+    : >"$eb/$chain"
+    exit 0
+fi
+[ -f "$eb/$chain" ] || exit 255
+if [ "$what" = -P ]; then
+    echo "$3" >"$eb/$chain.policy"
+    exit 0
+fi
+shift 2
+# It prints addresses without leading zeros, and a space at the end.
+rule=$(echo "$* " | sed -E 's/([ :])0([0-9a-f])/\1\2/g')
+case $what in
+    -A) [ -e "$T/data/eb-forgets" ] || echo "$rule" >>"$eb/$chain" ;;
+    -I) { echo "$rule"; cat "$eb/$chain"; } >"$eb/new" && cp "$eb/new" "$eb/$chain" ;;
+    -D)
+        grep -qxF -e "$rule" "$eb/$chain" || exit 255
+        awk -v rule="$rule" '$0 == rule && !gone { gone = 1; next } { print }' "$eb/$chain" >"$eb/new" && cp "$eb/new" "$eb/$chain"
+        ;;
+    *) exit 255 ;;
+esac
+E
 fake "$T/bin/reboot" </dev/null
-for tool in reboot soapclient iwpriv ping config wlanconfig awk tr; do
+for tool in reboot soapclient iwpriv ping config wlanconfig awk tr ebtables ledcontrol; do
     fake "$T/evil/$tool" <<'E'
 echo EVIL >>"$T/log"
 E
@@ -160,6 +208,8 @@ jacks() {
         echo "$4" >"$eth/statistics/rx_bytes"
         echo "$5" >"$eth/statistics/tx_bytes"
         [ "$n" = 5 ] || { mkdir -p "$eth/brport" && echo "0x$n" >"$eth/brport/port_no"; }
+        echo 0x1003 >"$eth/flags"
+        echo "00:00:5e:00:53:0$n" >"$eth/address"
     done
     {
         echo "port no	mac addr		is local?	ageing timer"
@@ -176,9 +226,40 @@ jacks() {
     done
 }
 
+# Lights, jacks and the bridge's filter as after a start: nothing switched off,
+# and NETGEAR's own rules.
+all_on() {
+    rm -rf "$T/data/eb" "$T/data/"*-fails "$T/data/eb-forgets" "$T/root/tmp/led_state" "$T/root/sys/kernel"
+    mkdir -p "$T/data/eb"
+    for chain in INPUT FORWARD OUTPUT GUEST; do
+        echo ACCEPT >"$T/data/eb/$chain.policy"
+        : >"$T/data/eb/$chain"
+    done
+    echo RETURN >"$T/data/eb/GUEST.policy"
+    for chain in INPUT FORWARD; do
+        printf '%s \n' "-p IPv4 --ip-proto tcp --ip-dport 14000:15000 -j ACCEPT" \
+            "-p IPv4 --ip-proto tcp --ip-sport 14000:15000 -j ACCEPT" "-j GUEST" >"$T/data/eb/$chain"
+    done
+    for radio in ath0 ath1 ath11 ath2; do echo 2 >"$T/data/maccmd.$radio"; done
+}
+
+# What the sample poll says is switched off.
+some_off() {
+    echo 0 >"$T/root/tmp/led_state"
+    echo 0x1002 >"$net/eth4/flags"
+    echo RETURN >"$T/data/eb/PHONIQUITI.policy"
+    printf '%s \n' "-s 2:0:5e:0:53:81 -j DROP" "-d 2:0:5e:0:53:81 -j DROP" >"$T/data/eb/PHONIQUITI"
+    for chain in INPUT FORWARD OUTPUT; do on_top "$chain" "-j PHONIQUITI "; done
+}
+on_top() {
+    { echo "$2"; cat "$T/data/eb/$1"; } >"$T/data/eb/new"
+    cp "$T/data/eb/new" "$T/data/eb/$1"
+}
+
 # The router's files, as the sample poll shows them plus what must stay there.
 normal_router() {
     jacks
+    all_on
     rm -f "$T/data/satellite"* "$T/data/soap-fails" "$T/data/pong."*
     section sys | sed -n 1p >"$T/root/proc/uptime"
     section sys | sed -n 2p >"$T/root/proc/loadavg"
@@ -215,9 +296,11 @@ normal_router() {
 # run <request>: fills $T/out, $T/err, $T/log and $code
 run() {
     : >"$T/log"
-    SSH_ORIGINAL_COMMAND=$1 $shell "$T/gate" >"$T/out" 2>"$T/err" </dev/null
+    SSH_ORIGINAL_COMMAND=$1 SSH_CONNECTION=$connection SSH_CLIENT=$client $shell "$T/gate" >"$T/out" 2>"$T/err" </dev/null
     code=$?
 }
+connection=
+client=
 out() { cat "$T/out"; }
 calls() { grep -E "^($1)" "$T/log" | sort; }
 part() { awk -v want="@@$1" '/^@@/ { on = ($0 == want || index($0, want " ") == 1) } on' "$T/out"; }
@@ -230,8 +313,12 @@ sorted() {
 # poll
 # ---------------------------------------------------------------------------
 
+# Everything that could change something on the router.
+CHANGES='soapclient|iwpriv <[a-z0-9]*> <[^g]|reboot|ledcontrol|ip <link>|ebtables <-[^L]'
+
 test_poll() {
     normal_router
+    some_off
     run poll
     is "poll's exit code" "$code" 0
     is "poll's stderr" "$(cat "$T/err")" ""
@@ -253,6 +340,8 @@ test_poll() {
     is "config calls" "$(calls config)" "config <get> <satellite1>${NL}config <get> <satellite2>"
     is "ping calls" "$(calls ping)" "ping <-c1> <-W1> <192.168.50.24>"
     is "poll changes nothing" "$(calls 'soapclient|iwpriv|reboot')" ""
+    is "poll switches nothing" "$(calls "$CHANGES")" ""
+    is "ebtables calls" "$(calls ebtables)" "ebtables <-L>"
 
     # The caller's environment changes nothing.
     cp "$T/out.sorted" "$T/before"
@@ -363,7 +452,7 @@ test_poll_without_sources() {
     for tool in config ip free brctl; do mv "$T/bin/$tool" "$T/saved/"; done
     run poll
     is "exit code without sources" "$code" 0
-    is "poll without sources" "$(out | grep . | tr '\n' ,)" "@@phoniquiti 1,@@sys,@@ports,@@heat,@@internet,@@topology,@@jacks,@@leases,@@satlog,@@end,"
+    is "poll without sources" "$(out | grep . | tr '\n' ,)" "@@phoniquiti 1,@@sys,@@ports,@@heat,@@internet,@@topology,@@jacks,@@switches,@@leases,@@satlog,@@end,"
     for tool in config ip free brctl; do mv "$T/saved/$tool" "$T/bin/"; done
     mv "$T/saved/proc" "$T/saved/tmp" "$T/saved/sys" "$T/root/"
 
@@ -373,6 +462,63 @@ test_poll_without_sources() {
     is "end without radio tools" "$(tail -n 1 "$T/out")" "@@end"
     is "radio without tools" "$(part 'radio ath0' | tr '\n' ,)" "@@radio ath0,"
     for tool in iwconfig wlanconfig apstats ping; do mv "$T/saved/$tool" "$T/bin/"; done
+}
+
+switches() { part switches | sed 1d | tr '\n' ,; }
+
+test_poll_switches() {
+    normal_router
+    run poll
+    is "nothing switched off" "$(switches)" ""
+    echo 1 >"$T/root/tmp/led_state"
+    run poll
+    is "lights switched on again" "$(switches)" "lights on,"
+    for odd in "" "0 1"; do
+        echo "$odd" >"$T/root/tmp/led_state"
+        run poll
+        is "lights with [$odd]" "$(switches)" ""
+    done
+    rm "$T/root/tmp/led_state"
+
+    # Only the lowest bit counts, and what cannot be read counts as on.
+    for flags in "0x1002 0x1003 0x0 0x9 1" "0x 0xg 0x10000000000000002 0x1002;reboot 0x1002"; do
+        n=1
+        for value in $flags; do
+            echo "$value" >"$net/eth$n/flags"
+            n=$((n + 1))
+        done
+        run poll
+        case $flags in 0x1002*) wanted="port 2 off,port 4 off," ;; *) wanted="port 1 off," ;; esac
+        is "flags [$flags]" "$(switches)/$(cat "$T/err")" "$wanted/"
+    done
+    echo Orbipro_other >"$T/root/tmp/orbi_project"
+    run poll
+    is "jacks of another model" "$(switches)" "port 5 off,"
+
+    # A device counts as blocked only if both rules are there and asked first.
+    normal_router
+    some_off
+    printf '%s \n' "-s 0:0:5e:0:53:a -j DROP" "-s 0:0:5e:0:53:b -j ACCEPT" "-d 0:0:5e:0:53:b -j DROP" \
+        "-s 0:0:5e:0:53:c/ff:ff:ff:0:0:0 -j DROP" "-s Broadcast -j DROP" "-p IPv4 -s 0:0:5e:0:53:d -j DROP" >>"$T/data/eb/PHONIQUITI"
+    run poll
+    is "half a block" "$(switches)" "lights off,port 5 off,blocked 02:00:5e:00:53:81,"
+    # Another version of the tool prints the zeros.
+    echo "-d 00:00:5E:00:53:0A -j DROP " >>"$T/data/eb/PHONIQUITI"
+    run poll
+    is "two blocks" "$(switches)" "lights off,port 5 off,blocked 02:00:5e:00:53:81,blocked 00:00:5e:00:53:0a,"
+    for chain in INPUT OUTPUT; do
+        cp "$T/data/eb/$chain" "$T/data/eb/before"
+        on_top "$chain" "-j GUEST "
+        run poll
+        is "asked too late in $chain" "$(switches)" "lights off,port 5 off,"
+        cp "$T/data/eb/before" "$T/data/eb/$chain"
+    done
+    echo ACCEPT >"$T/data/eb/PHONIQUITI.policy"
+    run poll
+    is "a chain that lets the others past the guest rules" "$(switches)" "lights off,port 5 off,"
+    : >"$T/data/eb-fails"
+    run poll
+    is "no answer from the filter" "$(switches)/$(cat "$T/err")" "lights off,port 5 off,blocked ?,/"
 }
 
 # ---------------------------------------------------------------------------
@@ -385,11 +531,12 @@ refused() {
     is "refusing [$1]" "$code/$(out)/$(cat "$T/err")/$(cat "$T/log")" "2//refused/"
 }
 
+phone=02:00:5e:00:53:31
+
 test_refusals() {
     normal_router
     refusals=0
     sat=00:00:5E:00:53:10
-    phone=02:00:5e:00:53:31
     while IFS= read -r request; do refused "$request"; done <<E
 
 POLL
@@ -442,6 +589,50 @@ kick $phone\$(reboot)
 kick$TAB$phone
 KICK $phone
 kick \$SSH_ORIGINAL_COMMAND
+lights
+lights  on
+lights ON
+Lights on
+lights on off
+lights on;reboot
+lights blink
+lights \$(reboot)
+port-off
+port-off 0
+port-off 10
+port-off -1
+port-off 2x
+port-off a
+port-off ?
+port-off [1-9]
+port-off eth1
+port-off  2
+port-off 2 3
+port-off 2;reboot
+port-off \$(reboot)
+Port-off 2
+port-on
+port-on 0
+port-on 2 down
+port-on 2&reboot
+port 2 off
+block
+block *
+block $phone $sat
+block $phone -j ACCEPT
+block $phone;reboot
+block \$(reboot)
+block 02:00:5e:00:53
+block $phone/$phone
+block ! $phone
+block$TAB$phone
+BLOCK $phone
+unblock
+unblock all
+unblock -F
+unblock $phone;reboot
+unblock $phone $phone
+ebtables -F
 config get satellite1
 soapclient -a 192.168.50.24 -p 80 -m $sat -s ResetToDefault
 sh
@@ -450,7 +641,8 @@ cat /etc/passwd
 scp -t /tmp
 E
     for request in " poll" "poll " "reboot-satellite " "reboot-satellite $sat " "reboot-satellite $sat$TAB" \
-        "poll${NL}reboot" "${NL}poll" "poll$NL" \
+        "poll${NL}reboot" "${NL}poll" "poll$NL" "lights on$NL" "lights off " "port-off 2$NL" "port-off 2${NL}3" "port-on 2 " \
+        "block $phone " "block $phone$NL" "block $phone${NL}reboot" "block ${NL}$phone" "unblock $phone$NL" " unblock $phone" \
         "reboot-satellite $sat${NL}-s ResetToDefault" "reboot-satellite $sat$NL" "kick $phone${NL}reboot" "kick ${NL}$phone" "poll$(printf '\r')" "-c reboot"; do
         refused "$request"
     done
@@ -496,6 +688,288 @@ test_declined() {
     declined "kick 02:00:5e:00:53:31"
 }
 
+# Like `declined`, and says why.
+because() {
+    run "$1"
+    is "declining [$1]" "$code/$(out)/$(cat "$T/err")/$(calls "$CHANGES")" "1/error: $2//"
+}
+
+# Phoniquiti's own computer is on jack 5, which the bridge calls 4.
+at_home() {
+    normal_router
+    connection="192.168.50.30 50022 192.168.50.1 22"
+    mkdir -p "$T/root/proc/net"
+    {
+        echo "IP address       HW type     Flags       HW address            Mask     Device"
+        echo "192.168.50.7     0x1         0x2         00:00:5e:00:53:42     *        br-lan"
+        echo "192.168.50.31    0x1         0x0         00:00:00:00:00:00     *        br-lan"
+        echo "192.168.50.30    0x1         0x2         00:00:5E:00:53:C1     *        br-lan"
+        echo "192.168.50.32    0x1         0x2         00:00:5e:00:53:c2     *        brwan"
+        echo "192.168.50.33    0x1         0x2         00:00:5e:00:53:c3     *        br-lan"
+    } >"$T/root/proc/net/arp"
+    seen 4 00:00:5e:00:53:c1
+}
+# seen <the bridge's number> <address> [is it the router's own]
+seen() { printf '  %s\t%s\t%s\t\t   0.01\n' "$1" "$2" "${3:-no}" >>"$T/data/macs"; }
+
+test_lights() {
+    normal_router
+    run "lights off"
+    is "lights off" "$code/$(out)/$(cat "$T/err")/$(cat "$T/root/tmp/led_state")" "0/ok//0"
+    is "how the lights go off" "$(cat "$T/log")" "ledcontrol <-n> <power> <-c> <save> <-s> <off>
+ledcontrol <-n> <all> <-c> <save> <-s> <off>"
+    # What was saved must stay, or there are no colours left to come back.
+    run "lights off"
+    is "lights off again" "$code/$(out)/$(cat "$T/root/tmp/led_state")" "0/ok/0"
+    is "nothing is saved twice" "$(cat "$T/log")" "ledcontrol <-n> <power> <-s> <off>
+ledcontrol <-n> <all> <-s> <off>"
+    run "lights on"
+    is "lights on" "$code/$(out)/$(cat "$T/err")/$(cat "$T/root/tmp/led_state")" "0/ok//1"
+    is "how the lights come back" "$(cat "$T/log")" "ledcontrol <-n> <power> <-c> <recover> <-s> <on>
+ledcontrol <-n> <all> <-c> <recover> <-s> <on>"
+    run "lights on"
+    is "lights on again" "$code/$(out)/$(cat "$T/log")" "0/ok/"
+    rm "$T/root/tmp/led_state"
+    run "lights on"
+    is "lights that were never off" "$code/$(out)/$(cat "$T/log")" "0/ok/"
+    mv "$T/bin/ledcontrol" "$T/away"
+    because "lights off" "this router has no way to switch its lights"
+    [ ! -e "$T/root/tmp/led_state" ] || bad "the router notes lights it cannot switch"
+    mv "$T/away" "$T/bin/ledcontrol"
+}
+
+lost="the router cannot tell where Phoniquiti itself is connected"
+
+test_ports() {
+    at_home
+    for request in "port-off 3 eth2 down 0x1002" "port-off 3 eth2 down 0x1002" "port-on 3 eth2 up 0x1003" "port-on 3 eth2 up 0x1003" \
+        "port-off 2 eth1 down 0x1002"; do
+        set -- $request
+        run "$1 $2"
+        is "$1 $2" "$code/$(out)/$(cat "$T/err")/$(cat "$net/$3/flags")" "0/ok//$5"
+        is "calls for $1 $2" "$(calls "$CHANGES")" "ip <link> <set> <$3> <$4>"
+    done
+    run poll
+    is "the poll shows the port" "$(switches)" "port 2 off,"
+
+    internet="this port is the one to the internet"
+    because "port-off 1" "$internet"
+    because "port-on 1" "$internet"
+    for n in 6 7 8 9; do because "port-off $n" "the router has no such port"; done
+    because "port-on 9" "the router has no such port"
+    because "port-off 5" "Phoniquiti itself is connected through this port"
+    # The other way round nothing can be lost.
+    run "port-on 5"
+    is "port-on 5" "$code/$(out)" "0/ok"
+
+    # A satellite on a cable, behind a switch together with others.
+    for m in 00:00:5E:00:53:12 06:00:5e:00:53:13; do
+        at_home
+        seen 3 00:00:5e:00:53:d1
+        seen 3 "$m"
+        because "port-off 4" "a satellite is connected through this port"
+    done
+
+    at_home
+    : >"$T/data/ip-fails"
+    run "port-off 3"
+    is "a port that stays on" "$code/$(out)" "1/error: the router did not switch this port"
+    at_home
+    rm "$net/eth2/flags"
+    mv "$T/bin/ip" "$T/away"
+    run "port-off 3"
+    is "no sign that it is off" "$code/$(out)" "1/error: the router did not switch this port"
+    mv "$T/away" "$T/bin/ip"
+    for at in "" 3 0x 0x1234 "0x3 x" "0x3;reboot"; do
+        at_home
+        echo "$at" >"$net/eth3/brport/port_no"
+        because "port-off 4" "this port is not part of the home network"
+    done
+
+    # Another model: Linux's own numbers.
+    at_home
+    echo Orbipro_other >"$T/root/tmp/orbi_project"
+    because "port-off 5" "$internet"
+    because "port-off 4" "Phoniquiti itself is connected through this port"
+    run "port-off 1"
+    is "port-off of another model" "$code/$(out)/$(calls "$CHANGES")" "0/ok/ip <link> <set> <eth1> <down>"
+    mv "$net/brwan" "$T/away"
+    because "port-off 2" "the router does not say which port is the one to the internet"
+    run "port-on 1"
+    is "port-on all the same" "$code/$(out)" "0/ok"
+    echo Orbipro6 >"$T/root/tmp/orbi_project"
+    because "port-off 1" "$internet"
+    mv "$T/away" "$net/brwan"
+    connection=
+}
+
+# Whoever asks has to be found before anything is cut off.
+test_caller() {
+    at_home
+    for connection in "" "-h 1 2 3" "192.168.50 1 2 3" "192.168.50.300 1 2 3" "192.168.50.99 1 2 3" "192.168.50.31 1 2 3" \
+        "192.168.50.32 1 2 3" "fe80::5 1 2 3" '$(reboot) 1' "* 1 2 3"; do
+        because "port-off 3" "$lost"
+        because "block $phone" "$lost"
+    done
+    # Known, but the bridge has not seen it.
+    connection="192.168.50.33 1 2 3"
+    because "port-off 3" "$lost"
+    connection=
+    client="192.168.50.33 1 2"
+    because "port-off 3" "$lost"
+    client="192.168.50.30 50022 22"
+    run "port-off 3"
+    is "found by the other name" "$code/$(out)" "0/ok"
+    client=
+    connection="::ffff:192.168.50.30 50022 ::ffff:192.168.50.1 22"
+    run "port-off 2"
+    is "found by the long address" "$code/$(out)" "0/ok"
+    at_home
+    rm "$T/root/proc/net/arp"
+    because "port-off 3" "$lost"
+    at_home
+    mv "$T/bin/brctl" "$T/away"
+    because "port-off 3" "$lost"
+    mv "$T/away" "$T/bin/brctl"
+    # An entry of the router's own is not the caller.
+    at_home
+    sed -i '$d' "$T/data/macs"
+    seen 4 00:00:5e:00:53:c1 yes
+    because "port-off 3" "$lost"
+    # Behind a satellite, so behind none of the jacks.
+    at_home
+    sed -i '$d' "$T/data/macs"
+    seen 8 00:00:5e:00:53:c1
+    run "port-off 5"
+    is "asking from a satellite" "$code/$(out)" "0/ok"
+    connection=
+}
+
+rules() { tr '\n' , <"$T/data/eb/$1"; }
+rule_changes() { grep 'ebtables <-[^L]' "$T/log"; }
+turned_away() { grep -E 'iwpriv <[a-z0-9]*> <[^g]' "$T/log" | tr '\n' ,; }
+
+test_block() {
+    at_home
+    ecm=$T/root/sys/kernel/debug/ecm/ecm_db
+    mkdir -p "$ecm"
+    echo 0 >"$ecm/defunct_all"
+    theirs=$(rules FORWARD)
+    run "block 02:00:5E:00:53:31"
+    is "block" "$code/$(out)/$(cat "$T/err")" "0/ok/"
+    # The chain has to let everybody else go on before anything is sent there.
+    is "how a block is made" "$(rule_changes)" "ebtables <-N> <PHONIQUITI> <-P> <RETURN>
+ebtables <-A> <PHONIQUITI> <-s> <$phone> <-j> <DROP>
+ebtables <-A> <PHONIQUITI> <-d> <$phone> <-j> <DROP>
+ebtables <-D> <INPUT> <-j> <PHONIQUITI>
+ebtables <-I> <INPUT> <-j> <PHONIQUITI>
+ebtables <-D> <FORWARD> <-j> <PHONIQUITI>
+ebtables <-I> <FORWARD> <-j> <PHONIQUITI>
+ebtables <-D> <OUTPUT> <-j> <PHONIQUITI>
+ebtables <-I> <OUTPUT> <-j> <PHONIQUITI>"
+    is "NETGEAR's rules stay, below" "$(rules INPUT)/$(rules FORWARD)/$(rules OUTPUT)" \
+        "-j PHONIQUITI ,$theirs/-j PHONIQUITI ,$theirs/-j PHONIQUITI ,"
+    is "both radios for devices turn it away" "$(turned_away)" \
+        "iwpriv <ath1> <addmac> <$phone>,iwpriv <ath1> <kickmac> <$phone>,iwpriv <ath0> <addmac> <$phone>,iwpriv <ath0> <kickmac> <$phone>,"
+    is "the short cuts end" "$(cat "$ecm/defunct_all")" 1
+    is "nothing else is touched" "$(calls 'soapclient|reboot|ledcontrol|ip <link>|iwpriv <ath[0-9]*> <maccmd>')" ""
+    run poll
+    is "the poll shows the block" "$(switches)" "blocked $phone,"
+
+    # Again: no second rule, but the radios are told again.
+    kept=$(rules PHONIQUITI)
+    run "block $phone"
+    is "block again" "$code/$(out)/$(rule_changes)/$(rules PHONIQUITI)" "0/ok//$kept"
+    is "the radios again" "$(turned_away | tr , '\n' | grep -c addmac)" 2
+    run "block 00:00:5e:00:53:41"
+    is "a second device" "$code/$(out)/$(rule_changes)" "0/ok/ebtables <-A> <PHONIQUITI> <-s> <00:00:5e:00:53:41> <-j> <DROP>
+ebtables <-A> <PHONIQUITI> <-d> <00:00:5e:00:53:41> <-j> <DROP>"
+
+    # NETGEAR put a rule on top, then emptied a chain, and one of ours got lost.
+    on_top FORWARD "-j GUEST "
+    run "block $phone"
+    is "back to the top" "$code/$(out)/$(rule_changes | tr '\n' ,)" \
+        "0/ok/ebtables <-D> <FORWARD> <-j> <PHONIQUITI>,ebtables <-D> <FORWARD> <-j> <PHONIQUITI>,ebtables <-I> <FORWARD> <-j> <PHONIQUITI>,"
+    is "only once" "$(grep -c PHONIQUITI "$T/data/eb/FORWARD")/$(sed -n 1p "$T/data/eb/FORWARD")" "1/-j PHONIQUITI "
+    : >"$T/data/eb/INPUT"
+    sed -i '/-s 2:0:5e:0:53:31/d' "$T/data/eb/PHONIQUITI"
+    run "block $phone"
+    is "mended" "$code/$(out)/$(rule_changes | tr '\n' ,)" \
+        "0/ok/ebtables <-A> <PHONIQUITI> <-s> <$phone> <-j> <DROP>,ebtables <-D> <INPUT> <-j> <PHONIQUITI>,ebtables <-I> <INPUT> <-j> <PHONIQUITI>,"
+    run poll
+    is "both blocked" "$(switches | tr , '\n' | grep -c blocked)" 2
+
+    # Letting one back leaves the other.
+    run "unblock $phone"
+    is "unblock" "$code/$(out)/$(cat "$T/err")" "0/ok/"
+    is "the radios let it back" "$(turned_away)" "iwpriv <ath1> <delmac> <$phone>,iwpriv <ath0> <delmac> <$phone>,"
+    run poll
+    is "one is left" "$(switches)" "blocked 00:00:5e:00:53:41,"
+    run "unblock $phone"
+    is "unblock again" "$code/$(out)" "0/ok"
+    run "unblock 00:00:5E:00:53:41"
+    is "the last one" "$code/$(out)/$(rules PHONIQUITI)" "0/ok/"
+    normal_router
+    connection=
+    run "unblock $phone"
+    is "unblock on a fresh router, whoever asks" "$code/$(out)/$(cat "$T/err")/$(rules FORWARD)" "0/ok//$theirs"
+}
+
+test_block_oddities() {
+    # A chain that would let everybody past NETGEAR's guest rules.
+    at_home
+    echo ACCEPT >"$T/data/eb/PHONIQUITI.policy"
+    : >"$T/data/eb/PHONIQUITI"
+    run "block $phone"
+    is "the chain is set right" "$code/$(out)/$(cat "$T/data/eb/PHONIQUITI.policy")" "0/ok/RETURN"
+
+    # A radio with another kind of list, or none, or one for satellites too.
+    at_home
+    echo 1 >"$T/data/maccmd.ath0"
+    run "block $phone"
+    is "a list of whom to let in stays as it is" "$code/$(out)/$(turned_away)" "0/ok/iwpriv <ath1> <addmac> <$phone>,iwpriv <ath1> <kickmac> <$phone>,"
+    run "unblock $phone"
+    is "and on the way back" "$code/$(out)/$(turned_away)" "0/ok/iwpriv <ath1> <delmac> <$phone>,"
+    for kind in 0 3 22 ""; do
+        echo "$kind" >"$T/data/maccmd.ath0"
+        echo "$kind" >"$T/data/maccmd.ath1"
+        run "block $phone"
+        is "kind of list [$kind]" "$code/$(out)/$(turned_away)" "0/ok/"
+    done
+    at_home
+    echo "BACKHAUL:AP:wifi1:ath1:x" >>"$T/root/tmp/wifi_topology"
+    run "block $phone"
+    is "never on a satellite's radio" "$code/$(out)/$(turned_away)" "0/ok/iwpriv <ath0> <addmac> <$phone>,iwpriv <ath0> <kickmac> <$phone>,"
+    at_home
+    rm "$T/root/tmp/wifi_topology"
+    run "block $phone"
+    is "no radios known" "$code/$(out)/$(turned_away)" "0/ok/"
+
+    # Whom it never keeps out.
+    at_home
+    echo "00:00:5e:00:53:90 none SXS80" >"$T/data/satellite2"
+    # Everybody, nobody, and groups, which have an odd first byte.
+    for b in ff FF 00; do because "block $b:$b:$b:$b:$b:$b" "this is not the address of one device"; done
+    for b in 01 33 03 0F eb Fd; do because "block $b:00:5e:00:53:31" "this is not the address of one device"; done
+    echo 02:00:5e:00:53:71 >"$net/eth3/address"
+    for m in 00:00:5e:00:53:01 02:00:5E:00:53:01 06:00:5e:00:53:03 02:00:5e:00:53:71; do because "block $m" "this is the router itself"; done
+    for m in 00:00:5e:00:53:90 06:00:5e:00:53:93 02:00:5E:00:53:9F; do because "block $m" "this is a satellite"; done
+    for m in 00:00:5e:00:53:c1 00:00:5E:00:53:C1; do because "block $m" "Phoniquiti itself runs on this device"; done
+
+    # A filter that is not there, or does not keep what it was told.
+    : >"$T/data/eb-fails"
+    run "block $phone"
+    is "no filter" "$code/$(out)/$(calls "$CHANGES")" "1/error: the router's filter does not answer/"
+    run "unblock $phone"
+    is "no filter to undo in" "$code/$(out)/$(turned_away)" \
+        "1/error: the router's filter does not answer/iwpriv <ath1> <delmac> <$phone>,iwpriv <ath0> <delmac> <$phone>,"
+    rm "$T/data/eb-fails"
+    : >"$T/data/eb-forgets"
+    run "block $phone"
+    is "a filter that forgets" "$code/$(out)/$(turned_away)/$(rules PHONIQUITI)" "1/error: the router did not take the block//"
+    connection=
+}
+
 # ---------------------------------------------------------------------------
 # Actions
 # ---------------------------------------------------------------------------
@@ -538,8 +1012,14 @@ for shell in sh dash "busybox sh"; do
     test_poll
     test_poll_oddities
     test_poll_without_sources
+    test_poll_switches
     test_refusals
     test_declined
+    test_lights
+    test_ports
+    test_caller
+    test_block
+    test_block_oddities
     test_actions
     echo "$shell: $((passed - before)) checks passed, $refusals requests refused"
 done

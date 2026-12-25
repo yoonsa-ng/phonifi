@@ -42,6 +42,14 @@ They work on the invented network, and only there:
 - **Reboot the router**: it does not answer for 2 minutes, then its uptime has
   started again. The satellites and their devices follow 20 seconds later.
 - **Disconnect a device** on the router's own Wi-Fi: it is gone for 20 seconds.
+- **Block a device**: on the router's own Wi-Fi it is gone until it is allowed
+  again. On a satellite it stays connected, for nothing.
+- **Switch a port off**: whatever is plugged in there is gone until it is
+  switched on again.
+- **Switch the lights off**: the page says so. There is nothing else to see.
+
+A restart of the invented router ends the last three, and Phoniquiti does them
+again a few minutes later.
 
 The demo's router refuses what a real one would, for example to reboot a
 satellite that has dropped completely.

@@ -86,6 +86,13 @@ skip_while_in_use = []
 disconnect = false
 reboot_satellite = false
 reboot_router = false
+# These need the script on the router that came with this version.
+# The router's own lights.
+lights = false
+# The router's jacks, never the one to the internet.
+ports = false
+# Keeps a device off the internet and away from everything on the router.
+block = false
 
 # Shown beside the network, and only read. Leave out what you don't have.
 [extras]

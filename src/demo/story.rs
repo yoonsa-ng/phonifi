@@ -2,7 +2,7 @@
 
 use super::net::*;
 use crate::control::Order;
-use crate::model::{Mac, SatState};
+use crate::model::{Mac, SatState, Switch};
 
 /// The story repeats every 30 minutes.
 pub const LOOP: i64 = 30 * MIN;
@@ -29,6 +29,7 @@ const ROUTER_BACK: i64 = REBOOT_FROM + 2 * MIN;
 /// The satellites find the router again a little later.
 const SATELLITES_FOLLOW: i64 = ROUTER_BACK + 20;
 const DEVICE_BACK: i64 = 20;
+const CABLE_BACK: i64 = 4;
 
 /// What the demo shows: the whole story, or one situation for ever.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,10 +126,45 @@ impl Story {
         self.router_reboots().map(|at| at + ROUTER_BACK).filter(|at| *at <= t).last().unwrap_or(BOOTED)
     }
 
-    /// When a device that was disconnected may be back, if it ever was.
-    fn let_back(&self, mac: Mac, t: i64) -> Option<i64> {
-        let kicks = self.orders.iter().filter(|(at, order)| *order == Order::Disconnect(mac) && *at <= t);
-        kicks.last().map(|(at, _)| at + DEVICE_BACK)
+    /// When a device that was disconnected, blocked or behind a jack that was
+    /// off may be back, if it ever was.
+    fn let_back(&self, dev: &Dev, t: i64) -> Option<i64> {
+        let device = Switch::Device(dev.mac);
+        let ends = self.orders.iter().filter(|(at, _)| *at <= t).filter_map(|(at, order)| match (order, dev.via) {
+            (Order::Disconnect(mac), _) if *mac == dev.mac => Some(at + DEVICE_BACK),
+            (Order::On(what), Via::Wifi(..)) if *what == device => Some(at + DEVICE_BACK),
+            (Order::On(Switch::Port(n)), Via::Wired(port, _)) if *n == port => Some(at + CABLE_BACK),
+            _ => None,
+        });
+        ends.max()
+    }
+
+    /// What is switched off or blocked. A restart of the router ends it all.
+    pub fn off(&self, t: i64) -> Vec<Switch> {
+        let mut off = vec![];
+        for (at, order) in self.orders.iter().filter(|(at, _)| *at <= t) {
+            match order {
+                Order::Off(what) if !off.contains(what) => off.push(*what),
+                Order::On(what) => off.retain(|x| x != what),
+                Order::RebootRouter if at + REBOOT_FROM <= t => off.clear(),
+                _ => {}
+            }
+        }
+        off
+    }
+
+    /// `None`: nobody has used them since the router started.
+    pub fn lights(&self, t: i64) -> Option<bool> {
+        let mut lights = None;
+        for (at, order) in self.orders.iter().filter(|(at, _)| *at <= t) {
+            match order {
+                Order::Off(Switch::Lights) => lights = Some(false),
+                Order::On(Switch::Lights) => lights = lights.map(|_| true),
+                Order::RebootRouter if at + REBOOT_FROM <= t => lights = None,
+                _ => {}
+            }
+        }
+        lights
     }
 
     pub fn on_routers_wifi(&self, mac: Mac, t: i64) -> bool {
@@ -204,14 +240,21 @@ impl Story {
     pub fn present(&self, t: i64) -> Vec<Seen> {
         let units = [Unit::Router, Unit::Upstairs, Unit::Garage]
             .map(|u| (u, self.state(u, t) != SatState::Down, self.link_since(u, t)));
+        let off = self.off(t);
         let seen = |dev: Dev| {
             let (home, joined) = if dev.mac == TABLET { self.tablet(&dev, t) } else { (dev.home, dev.joined) };
             let (unit, up, link_since) = units.into_iter().find(|u| u.0 == home)?;
             // Wi-Fi devices take a moment to find a unit that came back.
             let settle = if let Via::Wired(..) = dev.via { 0 } else { 3 + (hash(dev.seed(), 0) % 25) as i64 };
             let since = (link_since + settle).max(joined.unwrap_or(i64::MIN));
-            let since = since.max(self.let_back(dev.mac, t).unwrap_or(i64::MIN));
-            (up && since <= t).then_some(Seen { dev, unit, since })
+            // A satellite keeps a blocked device on its Wi-Fi, for nothing.
+            let kept_out = unit == Unit::Router
+                && match dev.via {
+                    Via::Wired(port, _) => off.contains(&Switch::Port(port)),
+                    Via::Wifi(..) => off.contains(&Switch::Device(dev.mac)),
+                };
+            let since = since.max(self.let_back(&dev, t).filter(|_| unit == Unit::Router).unwrap_or(i64::MIN));
+            (up && !kept_out && since <= t).then_some(Seen { dev, unit, since })
         };
         DEVICES.iter().copied().chain(self.new_phones(t)).filter_map(seen).collect()
     }

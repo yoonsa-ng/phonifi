@@ -171,6 +171,11 @@ pub struct ControlsConfig {
     pub disconnect: bool,
     pub reboot_satellite: bool,
     pub reboot_router: bool,
+    /// The router's own.
+    pub lights: bool,
+    pub ports: bool,
+    /// Keep devices out.
+    pub block: bool,
 }
 
 fn d_iperf_port() -> u16 {
@@ -287,7 +292,14 @@ impl Config {
             internet: Some(InternetConfig { every_s: 5, ..InternetConfig::default() }),
             internet_speed: Some(InternetSpeedConfig { every_hours: 6, ..Default::default() }),
             neighbours: Some(NeighboursConfig::default()),
-            controls: ControlsConfig { disconnect: true, reboot_satellite: true, reboot_router: true },
+            controls: ControlsConfig {
+                disconnect: true,
+                reboot_satellite: true,
+                reboot_router: true,
+                lights: true,
+                ports: true,
+                block: true,
+            },
             extras: ExtrasConfig::default(),
             identify: IdentifyConfig::default(),
             satellite_names: HashMap::new(),

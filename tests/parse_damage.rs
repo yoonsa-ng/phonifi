@@ -101,6 +101,8 @@ fn each_section_can_be_missing() {
     check("ports", RouterPoll { ports: vec![], ..full.clone() });
     check("jacks", RouterPoll { jacks: vec![], ..full.clone() });
     check("air", RouterPoll { air: vec![], ..full.clone() });
+    // Nor does an older one say what is switched off.
+    check("switches", RouterPoll { switches: None, ..full.clone() });
     check("heat", RouterPoll { system: SystemInfo { temperature_c: None, ..full.system.clone() }, ..full.clone() });
     check("sta", RouterPoll { stations: vec![], problems: problem(NO_LISTS), ..full.clone() });
     check("satellite", RouterPoll { satellites: vec![], ..full.clone() });
@@ -192,6 +194,19 @@ fn one_bad_row_costs_only_itself() {
     assert_eq!((p.internet, p.problems.len()), (None, 1));
     let p = parse(&NORMAL.replace("\n5.785\n", "\nfast\n"));
     assert_eq!((p.radios[3].frequency_mhz, p.problems.len()), (None, 1));
+
+    // What is switched off: the rest of the list counts all the same.
+    let bad =
+        ["port 5 on", "port 0 off", "port 17 off", "port off", "lights maybe", "blocked", "blocked 02:00", "gone"];
+    for bad in bad {
+        let p = parse(&NORMAL.replace("\nport 5 off\n", &format!("\n{bad}\n")));
+        let expected = Switches { ports_off: vec![], ..full.switches.clone().unwrap() };
+        assert_eq!(
+            (p.switches, p.problems),
+            (Some(expected), part("what is switched off at the router").into()),
+            "{bad}"
+        );
+    }
 }
 
 /// A small fixed-seed generator, so a failure can be repeated.

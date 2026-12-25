@@ -82,7 +82,8 @@ the memo.
 - **Measured vs. negotiated** — optional scheduled iperf3 tests across
   the backhaul, charted against the rate the radios claim
 - **Safe controls** — reboot a hung satellite from the couch, reboot the
-  router, kick a client; every action confirm-gated and logged
+  router, kick or block a client, switch off a port or the router's lights;
+  every action confirm-gated and logged
 - **An experience score** — because a network that ruined your evening
   should have the decency to deduct its own points
 
@@ -158,9 +159,10 @@ restarts, is in [orbi-sxr80-ssh](https://github.com/yoonsa-ng/orbi-sxr80-ssh).
 
 ## Safety
 
-- The router accepts four commands from Phoniquiti's key: read, reboot the
-  router, reboot a satellite, disconnect a device. Everything else is refused
-  by the [script on the router](router/phoniquiti-gate).
+- The router accepts a short list of commands from Phoniquiti's key: read,
+  reboot the router, reboot a satellite, disconnect or block a device, switch
+  its lights or one of its ports. Everything else is refused by the
+  [script on the router](router/phoniquiti-gate).
 - Phoniquiti never asks for or stores the router's password.
 - The page has no login. It answers private addresses only, and refuses
   whatever arrives through a proxy or tunnel. Anyone on your network can open

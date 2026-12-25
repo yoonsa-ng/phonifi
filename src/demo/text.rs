@@ -3,7 +3,7 @@
 
 use super::net::*;
 use super::story::{Seen, Story};
-use crate::model::{Mac, SatState, Ts};
+use crate::model::{Mac, SatState, Switch, Ts};
 use std::io::Write;
 
 const HEADER: &str = "ADDR               AID CHAN TXRATE RXRATE RSSI MINRSSI MAXRSSI IDLE  TXSEQ  RXSEQ  CAPS XCAPS ACAPS     \
@@ -48,6 +48,7 @@ pub fn poll(story: &Story, start: Ts, t: i64) -> Vec<u8> {
     satellites(&mut out, story, t);
     air(&mut out, t);
     jacks(&mut out, story, t);
+    switches(&mut out, story, t);
     satellite_devices(&mut out, story, start, t);
     link_rates(&mut out, story, start, t);
     devices(&mut out, story, start, t);
@@ -130,6 +131,24 @@ fn jacks(out: &mut Vec<u8>, story: &Story, t: i64) {
     for s in story.present(t).iter().filter(|s| s.unit == Unit::Router) {
         if let Via::Wired(port, _) = s.dev.via {
             line!(out, "{} {port}", s.dev.mac);
+        }
+    }
+}
+
+fn switches(out: &mut Vec<u8>, story: &Story, t: i64) {
+    line!(out, "@@switches");
+    if let Some(on) = story.lights(t) {
+        line!(out, "lights {}", if on { "on" } else { "off" });
+    }
+    let off = story.off(t);
+    for what in &off {
+        if let Switch::Port(n) = what {
+            line!(out, "port {n} off");
+        }
+    }
+    for what in &off {
+        if let Switch::Device(mac) = what {
+            line!(out, "blocked {mac}");
         }
     }
 }

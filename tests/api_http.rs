@@ -539,6 +539,7 @@ async fn the_page_and_its_files() {
         ("/device.js".into(), JS),
         ("/path.js".into(), JS),
         ("/people.js".into(), JS),
+        ("/blocked.js".into(), JS),
         ("/active.js".into(), JS),
         ("/alerts.js".into(), JS),
         ("/stats.js".into(), JS),

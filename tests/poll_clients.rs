@@ -465,6 +465,25 @@ fn a_router_restart_is_not_an_exodus() {
     assert_eq!(w.new_events(), ["02:00:5e:00:53:31 left"]);
 }
 
+/// The last cable is pulled, or its jack switched off: that is no restart.
+#[test]
+fn the_last_wired_device_leaves() {
+    let mut w = World::new();
+    w.poll.system.uptime_s = Some(500_000);
+    w.poll.devices = vec![device(unit(0x42), "DESK-PC", Link::Wired, ROUTER)];
+    w.steps(3);
+    // The list is empty for a moment.
+    let list = std::mem::take(&mut w.poll.devices);
+    assert_eq!(macs(&w.steps(5)), [unit(0x42)]);
+    w.poll.devices = list;
+    w.step();
+    assert_eq!(w.new_events(), NONE);
+
+    w.poll.devices.clear();
+    assert_eq!(macs(&w.steps(20)), []);
+    assert_eq!(w.new_events(), ["DESK-PC left"]);
+}
+
 #[test]
 fn devices_are_what_they_say_or_what_their_names_say() {
     let mut w = World::new();

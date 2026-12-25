@@ -39,6 +39,9 @@ const NOTE_EVERY_S: i64 = 60;
 /// After a satellite or the router returns, its devices get this long to
 /// reconnect before they count as gone.
 const SETTLE_S: i64 = 600;
+/// A router that lists no device at all is believed after this. Its list can
+/// be empty for a moment.
+const EMPTY_S: i64 = 120;
 /// A satellite the router no longer lists is forgotten after this.
 const FORGET_S: i64 = 600;
 /// Traffic is not worked out over a longer time: the page calls it live.
@@ -63,6 +66,8 @@ pub struct Engine {
     ticks: Option<(u64, u64)>,
     uptime_s: Option<u64>,
     router_restarted: Option<Ts>,
+    /// Since when the router lists no device at all.
+    empty_since: Option<Ts>,
     /// The jacks' counters at the last poll, and the router's clock then.
     traffic: Option<(f64, Vec<PortReport>)>,
     router_minutes: RouterMinutes,
@@ -132,6 +137,7 @@ impl Engine {
             ticks: None,
             uptime_s: None,
             router_restarted: None,
+            empty_since: None,
             traffic: None,
             router_minutes: RouterMinutes::default(),
             heat: Heat::default(),
@@ -293,6 +299,9 @@ impl Engine {
         }
         let ports = self.ports(poll);
         let internet = ports.iter().find(|p| p.internet);
+        // Cut off before this came: then as it was.
+        let old = self.shown.as_ref().map(|s| &s.router).filter(|_| poll.switches.is_none() && !poll.complete);
+        let switches = poll.switches.as_ref();
         RouterView {
             reachable: true,
             internet: poll.internet,
@@ -307,8 +316,12 @@ impl Engine {
             hot: self.heat.hot,
             down_mbps: internet.and_then(|p| p.from_mbps),
             up_mbps: internet.and_then(|p| p.to_mbps),
+            lights: old.map_or(switches.and_then(|s| s.lights), |r| r.lights),
+            ports_off: old.map_or(switches.map(|s| s.ports_off.clone()), |r| r.ports_off.clone()),
+            kept_out: old.map_or(switches.and_then(|s| s.blocked.clone()), |r| r.kept_out.clone()),
             ports,
             radios: vec![],
+            ..RouterView::default()
         }
     }
 
@@ -510,9 +523,14 @@ impl Engine {
         }
         let cut_off = |place: Option<Mac>| units.iter().any(|u| Some(u.mac) == place && u.cut_off);
         // After a restart the router takes minutes to list its wired devices.
-        let unsaid = |c: &ClientView| {
-            !poll.complete || (poll.devices.is_empty() && c.link == Link::Wired && c.satellite.is_none())
-        };
+        if !poll.devices.is_empty() {
+            self.empty_since = None;
+        } else if poll.complete && self.empty_since.is_none() {
+            self.empty_since = Some(now);
+        }
+        let settling = poll.system.uptime_s.is_some_and(|s| s < SETTLE_S as u64);
+        let no_list = self.empty_since.is_some_and(|since| settling || now - since < EMPTY_S);
+        let unsaid = |c: &ClientView| !poll.complete || (no_list && c.link == Link::Wired && c.satellite.is_none());
         let missing: Vec<ClientView> = before
             .iter()
             .filter(|old| unsaid(old) && !cut_off(old.satellite) && !clients.iter().any(|c| c.mac == old.mac))
