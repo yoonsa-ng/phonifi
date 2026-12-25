@@ -121,7 +121,7 @@ hour a satellite hangs, drops and returns, and a new device shows up.
 
 ## Requirements
 
-- An Orbi Pro WiFi 6 router (SXR80) with SSH enabled, and at least one
+- An Orbi Pro WiFi 6 router (SXR80) with SSH enabled (how: [orbi-sxr80-ssh](https://github.com/yoonsa-ng/orbi-sxr80-ssh)), and at least one
   satellite (SXS80) for the good panels
 - A Linux host on the same LAN to run the service
 - Optional: iperf3 on both ends for the measured-throughput tests
