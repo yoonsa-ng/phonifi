@@ -5,8 +5,9 @@
 //! verdict on the link. The reason is a sentence for the owner.
 
 mod demo;
-mod in_use;
+pub(crate) mod in_use;
 mod iperf;
+mod turns;
 
 use crate::api::{self, history, number, readable, Answer, AppState, Params, Refusal};
 use crate::config::SpeedtestConfig;
@@ -17,6 +18,7 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::get;
 use axum::Json;
+pub(crate) use demo::chance;
 pub use demo::seed as seed_demo;
 use iperf::{Measured, Trouble};
 use serde_json::{json, Value};
@@ -25,6 +27,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::process::{Child, Command};
 use tokio::sync::watch;
+pub use turns::{Turns, Who};
 
 /// The poller needs a moment to learn how the satellite is, and a program
 /// that keeps restarting must not test each time.
@@ -40,6 +43,8 @@ pub struct SpeedTests {
     means: Means,
     started: Instant,
     course: Mutex<Course>,
+    /// Shared with the test of the internet.
+    turns: Arc<Turns>,
 }
 
 /// How a result comes about.
@@ -63,7 +68,7 @@ struct Course {
 
 /// Why no test started.
 #[derive(Debug, PartialEq)]
-enum No {
+pub(crate) enum No {
     AlreadyRunning,
     Because(String),
 }
@@ -83,6 +88,8 @@ struct Slot(Arc<SpeedTests>);
 
 impl Drop for Slot {
     fn drop(&mut self) {
+        // In this order: the next test may begin right after the second line.
+        self.0.turns.done(Who::Satellite);
         self.0.course().running = false;
     }
 }
@@ -114,7 +121,15 @@ impl SpeedTests {
         live: watch::Receiver<Arc<Snapshot>>,
         means: Means,
     ) -> Arc<Self> {
-        let this = Self { config, store, live, means, started: Instant::now(), course: Default::default() };
+        let this = Self {
+            config,
+            store,
+            live,
+            means,
+            started: Instant::now(),
+            course: Default::default(),
+            turns: Default::default(),
+        };
         if let Some(every_s) = this.every_s() {
             // Anything older makes no difference.
             match this.store.speed_tests(api::now() - every_s) {
@@ -128,6 +143,11 @@ impl SpeedTests {
     /// A panic elsewhere leaves nothing half done here.
     fn course(&self) -> MutexGuard<'_, Course> {
         self.course.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Only one speed test at a time: whoever has the turn.
+    pub fn turns(&self) -> Arc<Turns> {
+        self.turns.clone()
     }
 
     /// `None`: only the button starts a test.
@@ -195,19 +215,18 @@ impl SpeedTests {
             }
             Slot(self.clone())
         };
+        if !self.turns.take(Who::Satellite) {
+            // The schedule tries again in a second.
+            return Err(if requested { No::Because(Who::Internet.is_testing()) } else { No::AlreadyRunning });
+        }
         // The schedule's reasons are read later than the button's.
         let is = if requested { "is" } else { "was" };
         let satellite = ready(&self.live.borrow(), api::now(), is).map_err(No::Because)?;
         let child = match &self.means {
             Means::MadeUp => None,
             Means::Iperf3 { command, connections } => {
-                let (ports, tables) = (config.skip_while_in_use.clone(), connections.clone());
-                let busy = tokio::task::spawn_blocking(move || in_use::port_in_use(&ports, &tables)).await;
-                if let Ok(Some(port)) = busy {
-                    return Err(No::Because(format!(
-                        "Another device {is} using port {port} on the machine Phoniquiti runs on, and a test could \
-                         disturb it."
-                    )));
+                if let Some(why) = in_use::reason(&config.skip_while_in_use, connections, is, "test").await {
+                    return Err(No::Because(why));
                 }
                 // The other end is not tried first: iperf3 counts a visitor
                 // who only knocks as a failed test.
@@ -262,7 +281,7 @@ impl SpeedTests {
 }
 
 /// When the next scheduled test is due. In the past never: then it is now.
-fn due(last: Option<Ts>, now: Ts, up_for_s: i64, every_s: i64) -> Ts {
+pub(crate) fn due(last: Option<Ts>, now: Ts, up_for_s: i64, every_s: i64) -> Ts {
     let earliest = now + (FIRST_WAIT_S - up_for_s).max(0);
     last.map_or(earliest, |t| (t + every_s).max(earliest))
 }

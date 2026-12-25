@@ -853,6 +853,23 @@ pub struct SpeedTest {
     pub requested: bool,
 }
 
+/// One run of the internet speed test, or the reason there is no result.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct InternetSpeed {
+    /// 0 until the store has saved it.
+    pub id: i64,
+    pub at: Ts,
+    pub down_mbps: Option<f32>,
+    pub up_mbps: Option<f32>,
+    /// To the server and back while the line was quiet.
+    pub ms: Option<f32>,
+    /// What the test itself used up, both ways.
+    pub bytes: Option<u64>,
+    pub skipped: Option<String>,
+    /// Somebody pressed the button, as opposed to the schedule.
+    pub requested: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ActionKind {

@@ -25,6 +25,12 @@ pub struct Config {
     /// Asks whether the internet answers. Without it the page has only the
     /// router's word.
     pub internet: Option<InternetConfig>,
+    /// Measures how fast the internet is. It moves a lot of data, so it is
+    /// off without this.
+    pub internet_speed: Option<InternetSpeedConfig>,
+    /// Listens for other people's Wi-Fi networks with this computer's own
+    /// Wi-Fi.
+    pub neighbours: Option<NeighboursConfig>,
     #[serde(default)]
     pub controls: ControlsConfig,
     #[serde(default)]
@@ -119,6 +125,45 @@ impl Default for InternetConfig {
     }
 }
 
+/// Both this and `NeighboursConfig` need a helper beside the service, see
+/// `src/probe.rs`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct InternetSpeedConfig {
+    /// 0: only when somebody presses the button.
+    pub every_hours: u32,
+    /// How long each way takes.
+    pub seconds: u32,
+    /// What this computer's own cable can carry. The line may be faster.
+    pub wired_limit_mbps: u32,
+    /// As under `[speedtest]`.
+    pub skip_while_in_use: Vec<u16>,
+}
+
+impl Default for InternetSpeedConfig {
+    fn default() -> Self {
+        Self { every_hours: 12, seconds: 5, wired_limit_mbps: 940, skip_while_in_use: vec![] }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct NeighboursConfig {
+    /// The card that listens. It should be on the owner's own Wi-Fi: that is
+    /// how Phoniquiti knows which networks are not the neighbours'.
+    pub interface: String,
+    /// 0: only when somebody presses the button.
+    pub every_minutes: u32,
+    /// As under `[speedtest]`.
+    pub skip_while_in_use: Vec<u16>,
+}
+
+impl Default for NeighboursConfig {
+    fn default() -> Self {
+        Self { interface: "wlan0".into(), every_minutes: 60, skip_while_in_use: vec![] }
+    }
+}
+
 /// Which buttons work. All are off unless turned on.
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
 #[serde(deny_unknown_fields, default)]
@@ -189,6 +234,19 @@ impl Config {
                 bail!("internet.check needs one to four addresses, and internet.every_s must be 5 to 60");
             }
         }
+        if let Some(s) = &c.internet_speed {
+            if s.every_hours > 168 || !crate::probe::speed::SECONDS.contains(&s.seconds) {
+                bail!("internet_speed.every_hours must be 0 to 168, and internet_speed.seconds 3 to 15");
+            }
+        }
+        if let Some(n) = &c.neighbours {
+            if !crate::probe::scan::is_interface(&n.interface) {
+                bail!("neighbours.interface must be the name of a Wi-Fi card, such as wlan0");
+            }
+            if n.every_minutes != 0 && !(10..=1440).contains(&n.every_minutes) {
+                bail!("neighbours.every_minutes must be 0 or 10 to 1440");
+            }
+        }
         if let Some(url) = &c.extras.printer_status_url {
             crate::fetch::split_url(url).context("extras.printer_status_url")?;
         }
@@ -227,6 +285,8 @@ impl Config {
                 skip_while_in_use: vec![],
             }),
             internet: Some(InternetConfig { every_s: 5, ..InternetConfig::default() }),
+            internet_speed: Some(InternetSpeedConfig { every_hours: 6, ..Default::default() }),
+            neighbours: Some(NeighboursConfig::default()),
             controls: ControlsConfig { disconnect: true, reboot_satellite: true, reboot_router: true },
             extras: ExtrasConfig::default(),
             identify: IdentifyConfig::default(),
@@ -289,6 +349,26 @@ mod tests {
             assert!(Config::parse(&format!("{ok}{extra}")).is_err(), "{extra}");
         }
         assert!(Config::parse(&ok.replace("192.168.1.1", "-oProxyCommand=x")).is_err());
+    }
+
+    #[test]
+    fn the_helpers_jobs() {
+        let with = |extra: &str| {
+            Config::parse(&format!("[router]\nhost='192.168.1.1'\nkey_file='k'\nknown_hosts_file='h'\n{extra}"))
+        };
+        let none = with("").unwrap();
+        assert_eq!((none.internet_speed, none.neighbours), (None, None));
+        let c = with("[internet_speed]\n[neighbours]\n").unwrap();
+        let (s, n) = (c.internet_speed.unwrap(), c.neighbours.unwrap());
+        assert_eq!((s.every_hours, s.seconds, s.wired_limit_mbps), (12, 5, 940));
+        assert_eq!((n.interface.as_str(), n.every_minutes), ("wlan0", 60));
+        assert!(with("[internet_speed]\nevery_hours=0\n[neighbours]\nevery_minutes=0\n").is_ok());
+        for bad in ["every_hours=169", "every_hours=-1", "seconds=2", "seconds=16", "host='example.com'"] {
+            assert!(with(&format!("[internet_speed]\n{bad}\n")).is_err(), "{bad}");
+        }
+        for bad in ["interface=''", "interface='-h'", "interface='a b'", "every_minutes=5", "every_minutes=1441"] {
+            assert!(with(&format!("[neighbours]\n{bad}\n")).is_err(), "{bad}");
+        }
     }
 
     #[test]

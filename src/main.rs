@@ -1,11 +1,12 @@
 use anyhow::Context;
-use clap::Parser;
+use clap::{Parser, Subcommand};
 use phoniquiti::control::{Commander, Controls};
 use phoniquiti::extras::Extras;
 use phoniquiti::internet::InternetWatch;
+use phoniquiti::probe::{self, Probes};
 use phoniquiti::speedtest::{self, SpeedTests};
 use phoniquiti::{
-    api, config, demo, discover, history::History, netguard, poll, router, store::Store, version::VERSION,
+    api, config, demo, discover, history::History, linespeed, netguard, poll, router, store::Store, version::VERSION,
 };
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
@@ -16,7 +17,7 @@ use tokio::sync::watch;
 
 /// A dashboard for the NETGEAR Orbi Pro WiFi 6.
 #[derive(Parser)]
-#[command(version = VERSION)]
+#[command(version = VERSION, disable_help_subcommand = true)]
 struct Args {
     #[arg(long, default_value = "/etc/phoniquiti/config.toml")]
     config: PathBuf,
@@ -29,14 +30,27 @@ struct Args {
     /// Check the settings and stop.
     #[arg(long)]
     check: bool,
+    #[command(subcommand)]
+    helper: Option<Helper>,
+}
+
+#[derive(Subcommand)]
+enum Helper {
+    /// For systemd, not for people: one job for the dashboard. The request
+    /// comes from stdin, the answer goes to stdout.
+    #[command(hide = true)]
+    Probe { job: probe::Job },
 }
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
+    let args = Args::parse();
+    if let Some(Helper::Probe { job }) = args.helper {
+        return probe::run(job);
+    }
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()))
         .init();
-    let args = Args::parse();
     let mut cfg = if args.demo { config::Config::demo() } else { config::Config::load(&args.config)? };
     if let Some(p) = args.port {
         cfg.server.port = p;
@@ -58,6 +72,7 @@ async fn main() -> anyhow::Result<()> {
         demo::seed_history(store.as_ref(), now)?;
         demo::seed_labels(&store, now)?;
         speedtest::seed_demo(&store, now)?;
+        linespeed::seed_demo(&store, now)?;
     }
     let mut engine = poll::Engine::new(&cfg, aliases, store.clone() as Arc<dyn History>, args.demo);
     if args.demo {
@@ -80,10 +95,12 @@ async fn main() -> anyhow::Result<()> {
         (Box::pin(poll::run(link, engine, interval, tx)), commander)
     };
     let internet = InternetWatch::start(cfg.internet.clone(), store.clone(), rx.clone(), made_up);
+    let probes = Probes::start(&cfg, &store, &rx, &speed, &internet, args.demo);
     let controls = Controls::start(cfg.controls, commander, store.clone(), rx.clone());
     let extras = Extras::new(cfg.extras.clone(), &cfg.history.database, args.demo);
     let server = Arc::new(cfg.server.clone());
-    let app = api::router(api::AppState { live: rx, store: store.clone(), server, speed, internet, controls, extras })?;
+    let state = api::AppState { live: rx, store: store.clone(), server, speed, internet, controls, extras, probes };
+    let app = api::router(state)?;
 
     let addr = SocketAddr::new(bind, cfg.server.port);
     let listener = tokio::net::TcpListener::bind(addr).await.with_context(|| format!("cannot listen on {addr}"))?;

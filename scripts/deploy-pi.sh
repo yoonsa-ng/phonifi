@@ -8,6 +8,8 @@
 #
 # The Pi needs key login, passwordless sudo, the phoniquiti user and
 # /etc/phoniquiti/config.toml. PHONIQUITI_PORT is the port (default 8480).
+# Its helpers for the internet speed test and the Wi-Fi scan (systemd/) come and
+# go with it; they do nothing until the settings name them.
 # This never touches the router or the settings. The history is copied before a
 # new build may change its layout; going back uses the copy only if the previous
 # build cannot read the history any more.
@@ -23,7 +25,7 @@ for a in "$@"; do
   case "$a" in
     --no-build) BUILD=0 ;;
     --rollback) ROLLBACK=1 ;;
-    -h | --help) sed -n '2,12p' "$0"; exit 0 ;;
+    -h | --help) sed -n '2,14p' "$0"; exit 0 ;;
     *) echo "unknown option: $a" >&2; exit 2 ;;
   esac
 done
@@ -33,6 +35,37 @@ cd "$(dirname "$0")/.."
 REMOTE_LIB='
 bin=/usr/local/bin/phoniquiti
 db=/var/lib/phoniquiti/phoniquiti.db
+units=/etc/systemd/system
+helpers="phoniquiti-speed phoniquiti-scan"
+helper_files="phoniquiti-speed.path phoniquiti-speed.service phoniquiti-scan.path phoniquiti-scan.service"
+# Beside each other, as the build itself. No copy: there was none before.
+keep_helpers() {
+  for f in $helper_files; do
+    if [ -f $units/$f ]; then sudo cp -p $units/$f $units/$f.prev; else sudo rm -f $units/$f.prev; fi
+  done
+}
+start_helpers() {
+  sudo systemctl daemon-reload
+  for h in $helpers; do
+    [ -f $units/$h.path ] || continue
+    sudo systemctl enable -q $h.path && sudo systemctl restart $h.path || echo "warning: $h.path does not start"
+  done
+}
+restore_helpers() {
+  for h in $helpers; do
+    [ -f $units/$h.path ] || continue
+    [ -f $units/$h.path.prev ] || sudo systemctl disable -q --now $h.path || true
+    sudo systemctl stop $h.service || true
+  done
+  for f in $helper_files; do
+    if [ -f $units/$f.prev ]; then
+      sudo install -m 644 -o root -g root $units/$f.prev $units/$f
+    else
+      sudo rm -f $units/$f
+    fi
+  done
+  start_helpers
+}
 # With the files SQLite keeps beside it. The service must be stopped.
 copy_history() {
   sudo test -f "$1" || return 0
@@ -56,6 +89,8 @@ verify() {
   echo "through a tunnel: $h (must be 421)"; [ "$h" = 421 ] || ok=0
   h=$(code -H "Host: attacker.example" "http://127.0.0.1:$port/api/state")
   echo "under a foreign name: $h (must be 421)"; [ "$h" = 421 ] || ok=0
+  # Without these only the internet speed test and the Wi-Fi scan are missing.
+  for h in $helpers; do echo "$h.path: $(systemctl is-active $h.path || true)"; done
   # The router may be off, so this only warns.
   for i in $(seq 1 15); do
     state=$(curl -s --max-time 5 "http://127.0.0.1:$port/api/state" || true)
@@ -72,6 +107,7 @@ rollback() {
   [ -f $bin.prev ] || { echo "there is no previous build"; return 1; }
   echo "restoring the previous build"
   sudo install -m 755 -o root -g root $bin.prev $bin
+  restore_helpers
   sudo systemctl restart phoniquiti
   if ! verify "$(sha256sum $bin.prev | cut -c1-64)" "$1"; then
     sudo test -f $db.prev || return 1
@@ -112,7 +148,7 @@ echo "built: ${SHA:0:16}"
 DIR=$(ssh -n "$PI" 'mktemp -d /tmp/phoniquiti.XXXXXX')
 case "$DIR" in /tmp/phoniquiti.??????) ;; *) echo "unexpected folder name from the Pi"; exit 1 ;; esac
 trap 'ssh -n "$PI" "rm -rf -- $DIR" || true' EXIT
-scp -q "$BIN" systemd/phoniquiti.service "$PI:$DIR/"
+scp -q "$BIN" systemd/phoniquiti.service systemd/phoniquiti-{speed,scan}.{path,service} "$PI:$DIR/"
 
 INSTALL='
 port="$1" want="$2" dir="$3"
@@ -123,12 +159,14 @@ chmod 755 "$dir" "$dir/phoniquiti"
 sudo -u phoniquiti "$dir/phoniquiti" --config /etc/phoniquiti/config.toml --check < /dev/null
 if [ -f $bin ] && [ "$(sha256sum $bin | cut -c1-64)" != "$want" ]; then
   sudo cp -p $bin $bin.prev
+  keep_helpers
   sudo systemctl stop phoniquiti || true
   copy_history $db $db.prev
 fi
 sudo install -m 755 -o root -g root "$dir/phoniquiti" $bin
 sudo install -m 644 -o root -g root "$dir/phoniquiti.service" /etc/systemd/system/phoniquiti.service
-sudo systemctl daemon-reload
+for f in $helper_files; do sudo install -m 644 -o root -g root "$dir/$f" $units/$f; done
+start_helpers
 sudo systemctl enable -q phoniquiti
 sudo systemctl restart phoniquiti
 if verify "$want" "$port"; then

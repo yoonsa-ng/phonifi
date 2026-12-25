@@ -144,6 +144,7 @@ fn app(config: ControlsConfig, store: &Arc<Store>, fake: &Arc<Fake>, live: watch
         controls,
         internet,
         extras: Extras::new(Default::default(), Path::new(""), true),
+        probes: Default::default(),
     })
     .unwrap()
 }

@@ -11,6 +11,16 @@ pub const TABLES: [&str; 2] = ["/proc/net/tcp", "/proc/net/tcp6"];
 /// `01` in the state column.
 const ESTABLISHED: &str = "01";
 
+/// Why nothing may disturb this machine now, if another device is connected to
+/// one of `ports`. `is`: that or `was`. `what`: what it would be disturbed by.
+pub async fn reason(ports: &[u16], tables: &[PathBuf], is: &str, what: &str) -> Option<String> {
+    let (ports, tables) = (ports.to_vec(), tables.to_vec());
+    let port = tokio::task::spawn_blocking(move || port_in_use(&ports, &tables)).await.ok()??;
+    Some(format!(
+        "Another device {is} using port {port} on the machine Phoniquiti runs on, and a {what} could disturb it."
+    ))
+}
+
 /// The first of `ports` that another device is connected to. A system without
 /// these tables cannot tell, so there nothing counts as in use.
 pub fn port_in_use(ports: &[u16], tables: &[PathBuf]) -> Option<u16> {

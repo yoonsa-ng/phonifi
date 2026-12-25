@@ -1,7 +1,7 @@
 //! A fictional network. The only data that may ever appear in screenshots or
 //! other public material. LANE D. `demo/README.md` tells its story.
 
-mod net;
+pub(crate) mod net;
 mod seed;
 mod story;
 mod text;
