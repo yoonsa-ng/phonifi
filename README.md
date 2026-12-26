@@ -110,6 +110,10 @@ first. That's also the network in all the screenshots.
 
 ## Try it
 
+On a Raspberry Pi with a 64-bit system, unpack the
+[latest download](https://github.com/yoonsa-ng/phonifi/releases/latest) and run
+`./phoniquiti --demo` in it. Anywhere else, with [Rust](https://rustup.rs):
+
 ```sh
 cargo run -- --demo
 ```

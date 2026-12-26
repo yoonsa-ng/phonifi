@@ -139,6 +139,9 @@ if [ "$BUILD" = 1 ]; then
     done
   fi
   command -v zig > /dev/null 2>&1 || { echo "zig not found: pip install --user ziglang"; exit 1; }
+  # Messages about a crash name source files. Not where they are on this computer.
+  native() { if command -v cygpath > /dev/null 2>&1; then cygpath -w "$1"; else printf '%s' "$1"; fi; }
+  export CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$(native "${CARGO_HOME:-$HOME/.cargo}")=cargo"$'\x1f'"--remap-path-prefix=$(native "$PWD")=phonifi"
   cargo zigbuild --release --locked --target "$TRIPLE.$GLIBC" --bin phoniquiti
 fi
 [ -f "$BIN" ] || { echo "no build at $BIN"; exit 1; }

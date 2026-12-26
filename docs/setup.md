@@ -1,8 +1,9 @@
 # Setup
 
 The examples use `192.168.1.1` for the router. Run the commands on the Linux
-machine that will run PhoniFi, in a copy of this repository, unless a step
-says otherwise. The program, its user and its folders are called `phoniquiti`,
+machine that will run PhoniFi, in a copy of this repository or in the unpacked
+[download](https://github.com/yoonsa-ng/phonifi/releases), unless a step says
+otherwise. The program, its user and its folders are called `phoniquiti`,
 the first name of this project.
 
 ## 1. SSH on the router
@@ -60,12 +61,24 @@ speed or how busy the channels are.
 
 ## 4. Install
 
-It needs [Rust](https://rustup.rs) and a C compiler
+**With the download**, for a Raspberry Pi or another 64-bit ARM machine
+(`uname -m` says `aarch64`), the program is ready:
+
+```sh
+sudo install -m 755 phoniquiti /usr/local/bin/phoniquiti
+```
+
+**Or build it.** That needs [Rust](https://rustup.rs) and a C compiler
 (`sudo apt install build-essential`).
 
 ```sh
 cargo build --release
 sudo install -m 755 target/release/phoniquiti /usr/local/bin/phoniquiti
+```
+
+Then, either way:
+
+```sh
 sudo install -g phoniquiti -m 640 examples/config.example.toml /etc/phoniquiti/config.toml
 sudo install -g phoniquiti -m 640 examples/aliases.example.json /etc/phoniquiti/aliases.json
 ```

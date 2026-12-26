@@ -1,6 +1,6 @@
 [package]
 name = "phoniquiti"
-version = "0.0.0"
+version = "0.0.1"
 edition = "2021"
 description = "A self-hosted dashboard for the NETGEAR Orbi Pro WiFi 6 (SXK80)"
 license = "MIT"
